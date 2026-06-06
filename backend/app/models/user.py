@@ -1,6 +1,5 @@
 import enum
-from sqlalchemy import Column, Integer, String, Enum, DateTime, func
-from sqlalchemy.orm import relationship
+from sqlalchemy import Column, Integer, String, Enum, DateTime, JSON, func
 from app.db.base import Base
 
 
@@ -23,4 +22,4 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
-    ai_configs = relationship("UserAiConfig", back_populates="user", cascade="all, delete-orphan")
+    permissions = Column(JSON, nullable=True, default=list)
