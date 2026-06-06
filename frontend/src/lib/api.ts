@@ -85,7 +85,11 @@ export const incidentsApi = {
   },
   get: (id: number) => api.get(`/incidents/${id}`),
   update: (id: number, data: Record<string, unknown>) => api.patch(`/incidents/${id}`, data),
+  remove: (id: number) => api.delete(`/incidents/${id}`),
   generateRca: (id: number) => api.post(`/incidents/${id}/rca`),
+  listComments: (id: number) => api.get(`/incidents/${id}/comments`),
+  addComment: (id: number, data: { content: string }) => api.post(`/incidents/${id}/comments`, data),
+  getMetrics: () => api.get("/incidents/metrics"),
 };
 
 // Dashboard
