@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 from typing import Optional
 from app.models.incident import IncidentSeverity, IncidentStatus
@@ -33,3 +33,18 @@ class IncidentResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class CommentCreate(BaseModel):
+    content: str = Field(..., min_length=1)
+
+
+class CommentResponse(BaseModel):
+    id: int
+    incident_id: int
+    user_id: Optional[int]
+    content: str
+    comment_type: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
