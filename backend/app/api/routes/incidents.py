@@ -7,7 +7,14 @@ from collections import defaultdict
 from app.db.session import get_db
 from app.models.user import User
 from app.models.incident import Incident, IncidentStatus, IncidentSeverity
-from app.schemas.incident import IncidentCreate, IncidentUpdate, IncidentResponse
+from app.models.incident_comment import IncidentComment
+from app.schemas.incident import (
+    IncidentCreate,
+    IncidentUpdate,
+    IncidentResponse,
+    CommentCreate,
+    CommentResponse,
+)
 from app.core.deps import get_current_user, require_feature
 from app.services.ai_service import generate_incident_rca
 
@@ -97,6 +104,10 @@ async def update_incident(
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
 
+    # Capture old values for activity logging before applying updates
+    old_status = incident.status
+    old_severity = incident.severity
+
     update_dict = update_data.model_dump(exclude_unset=True)
     for field, value in update_dict.items():
         setattr(incident, field, value)
@@ -104,6 +115,25 @@ async def update_incident(
     # Auto-set resolved_at when status changes to resolved
     if update_data.status == IncidentStatus.RESOLVED and not incident.resolved_at:
         incident.resolved_at = datetime.now(timezone.utc)
+
+    # Auto-log system comments for status and severity changes
+    if "status" in update_dict and update_dict["status"] != old_status:
+        system_comment = IncidentComment(
+            incident_id=incident_id,
+            user_id=None,
+            content=f"Status changed: {old_status.value if hasattr(old_status, 'value') else old_status} → {update_dict['status'].value if hasattr(update_dict['status'], 'value') else update_dict['status']}",
+            comment_type="system",
+        )
+        db.add(system_comment)
+
+    if "severity" in update_dict and update_dict["severity"] != old_severity:
+        system_comment = IncidentComment(
+            incident_id=incident_id,
+            user_id=None,
+            content=f"Severity changed: {old_severity.value if hasattr(old_severity, 'value') else old_severity} → {update_dict['severity'].value if hasattr(update_dict['severity'], 'value') else update_dict['severity']}",
+            comment_type="system",
+        )
+        db.add(system_comment)
 
     await db.commit()
     await db.refresh(incident)
@@ -137,8 +167,6 @@ async def get_incident_metrics(
     current_user: User = Depends(require_feature("incidents")),
 ):
     """Return MTTR, severity distribution, and daily resolved trend for the last N days."""
-    # Use naive UTC cutoff so it is always comparable to DB datetimes regardless of
-    # whether the driver returns tz-aware or tz-naive values.
     cutoff = datetime.utcnow() - timedelta(days=days)
 
     result = await db.execute(
@@ -146,14 +174,12 @@ async def get_incident_metrics(
     )
     incidents = result.scalars().all()
 
-    # MTTR — mean time to resolve (hours), only for resolved incidents in window
     resolution_times: list[float] = []
     daily_resolved: dict[str, int] = defaultdict(int)
 
     for inc in incidents:
         if inc.status != IncidentStatus.RESOLVED or inc.resolved_at is None:
             continue
-        # Strip tzinfo for a safe naive comparison
         resolved_naive = inc.resolved_at.replace(tzinfo=None)
         if resolved_naive < cutoff:
             continue
@@ -170,12 +196,10 @@ async def get_incident_metrics(
         else None
     )
 
-    # Severity distribution across all user incidents
     severity_counts: dict[str, int] = defaultdict(int)
     for inc in incidents:
         severity_counts[inc.severity.value] += 1
 
-    # Status distribution
     status_counts: dict[str, int] = defaultdict(int)
     for inc in incidents:
         status_counts[inc.status.value] += 1
@@ -212,3 +236,56 @@ async def generate_rca(
     await db.commit()
     await db.refresh(incident)
     return incident
+
+
+@router.get("/{incident_id}/comments", response_model=List[CommentResponse])
+async def list_comments(
+    incident_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # Verify incident ownership
+    result = await db.execute(
+        select(Incident).where(
+            Incident.id == incident_id,
+            Incident.user_id == current_user.id,
+        )
+    )
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    comments_result = await db.execute(
+        select(IncidentComment)
+        .where(IncidentComment.incident_id == incident_id)
+        .order_by(IncidentComment.created_at.asc())
+    )
+    return comments_result.scalars().all()
+
+
+@router.post("/{incident_id}/comments", response_model=CommentResponse, status_code=201)
+async def create_comment(
+    incident_id: int,
+    comment_data: CommentCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # Verify incident ownership
+    result = await db.execute(
+        select(Incident).where(
+            Incident.id == incident_id,
+            Incident.user_id == current_user.id,
+        )
+    )
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    comment = IncidentComment(
+        incident_id=incident_id,
+        user_id=current_user.id,
+        content=comment_data.content,
+        comment_type="user",
+    )
+    db.add(comment)
+    await db.commit()
+    await db.refresh(comment)
+    return comment
