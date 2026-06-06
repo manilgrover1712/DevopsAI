@@ -72,7 +72,7 @@ async def analyze_log(
         raise HTTPException(status_code=404, detail="Log entry not found")
 
     # Run AI analysis
-    analysis = await analyze_logs(log_entry.raw_log)
+    analysis = await analyze_logs(log_entry.raw_log, user_id=current_user.id, db=db)
     log_entry.ai_analysis = analysis
     await db.commit()
     await db.refresh(log_entry)

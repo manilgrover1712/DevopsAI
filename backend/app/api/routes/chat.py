@@ -60,7 +60,7 @@ async def send_message(
             proposed_plan = {"action_token": token, "action": action, "plan_md": plan_md}
             ai_response = plan_md
         else:
-            ai_response = await chat_with_ai(request.message)
+            ai_response = await chat_with_ai(request.message, user_id=current_user.id, db=db)
 
     # Save to history
     chat_msg = ChatMessage(

@@ -1,8 +1,16 @@
+"""ORM model for per-user AI provider configuration."""
+
 from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, ForeignKey, func
 from app.db.base import Base
 
 
 class UserAiConfig(Base):
+    """Stores a user's preferred AI provider credentials and settings.
+
+    Only one active config per user (unique constraint on user_id).
+    Providers: "ollama", "openai", "openai_compatible", "anthropic"
+    """
+
     __tablename__ = "user_ai_configs"
 
     id = Column(Integer, primary_key=True, index=True)
