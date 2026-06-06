@@ -5,7 +5,7 @@ from sqlalchemy import text
 from app.config import get_settings
 from app.db.base import Base
 from app.db.session import engine
-from app.api.routes import auth, chat, logs, incidents, dashboard, aws, kubernetes
+from app.api.routes import auth, chat, logs, incidents, dashboard, aws, kubernetes, ai_config
 from app.services.ollama_service import check_ollama_health
 
 settings = get_settings()
@@ -43,6 +43,7 @@ app.include_router(incidents.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(aws.router, prefix="/api")
 app.include_router(kubernetes.router, prefix="/api")
+app.include_router(ai_config.router, prefix="/api")
 
 
 @app.get("/api/health")
