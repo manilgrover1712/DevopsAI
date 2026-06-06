@@ -11,7 +11,6 @@ import {
   AlertTriangle,
   CheckCircle,
   FileText,
-  Activity,
   ArrowUpRight,
   DollarSign,
   TrendingDown,
@@ -115,6 +114,35 @@ function SubStatCard({ stat, loading }: { stat: SubStat; loading: boolean }) {
   );
 }
 
+type Kpi = {
+  label: string;
+  value: string | number;
+  icon: LucideIcon;
+  color: string;
+  bg: string;
+  border: string;
+  href: string;
+};
+
+function KpiTile({ kpi, loading }: { kpi: Kpi; loading: boolean }) {
+  const Icon = kpi.icon;
+  return (
+    <Link
+      href={kpi.href}
+      className="card !p-4 flex items-center gap-3.5 hover:border-dark-600/70 hover:bg-dark-800 transition-all duration-200 group"
+    >
+      <div className={`w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 ${kpi.bg} border ${kpi.border}`}>
+        <Icon className={`w-5 h-5 ${kpi.color}`} />
+      </div>
+      <div className="min-w-0">
+        <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium truncate">{kpi.label}</p>
+        <p className={`text-2xl font-bold mt-0.5 leading-none ${kpi.color}`}>{loading ? "—" : kpi.value}</p>
+      </div>
+      <ArrowUpRight className="w-4 h-4 text-dark-600 group-hover:text-dark-400 ml-auto flex-shrink-0 transition-colors" />
+    </Link>
+  );
+}
+
 function DashboardGroup({
   title,
   icon: GroupIcon,
@@ -133,7 +161,7 @@ function DashboardGroup({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="card flex flex-col h-full">
+    <div className="card">
       <div className="flex items-center justify-between mb-4">
         <h2 className="section-title">
           <div className={`w-8 h-8 rounded-lg bg-dark-900/80 border border-dark-700/40 flex items-center justify-center`}>
@@ -149,21 +177,25 @@ function DashboardGroup({
         </Link>
       </div>
 
-      <div
-        className={`grid gap-3 mb-4 ${
-          subStats.length >= 3
-            ? "grid-cols-1 sm:grid-cols-3"
-            : subStats.length === 1
-              ? "grid-cols-1"
-              : "grid-cols-1 sm:grid-cols-2"
-        }`}
-      >
-        {subStats.map((stat) => (
-          <SubStatCard key={stat.label} stat={stat} loading={loading} />
-        ))}
-      </div>
+      {subStats.length > 0 && (
+        <div
+          className={`grid gap-3 mb-4 ${
+            subStats.length >= 3
+              ? "grid-cols-1 sm:grid-cols-3"
+              : subStats.length === 1
+                ? "grid-cols-1"
+                : "grid-cols-1 sm:grid-cols-2"
+          }`}
+        >
+          {subStats.map((stat) => (
+            <SubStatCard key={stat.label} stat={stat} loading={loading} />
+          ))}
+        </div>
+      )}
 
-      {children && <div className="flex-1 border-t border-dark-700/40 pt-4 mt-auto">{children}</div>}
+      {children && (
+        <div className={subStats.length > 0 ? "border-t border-dark-700/40 pt-4" : ""}>{children}</div>
+      )}
     </div>
   );
 }
@@ -180,34 +212,42 @@ export default function DashboardPage() {
     retry: 1,
   });
 
-  const incidentStats: SubStat[] = [
-    {
-      label: "Total",
-      value: summary?.total_incidents ?? 0,
-      icon: Activity,
-      color: "text-info",
-      bg: "bg-info/10",
-      border: "border-info/20",
-    },
-    {
-      label: "Open",
-      value: summary?.open_incidents ?? 0,
-      icon: AlertTriangle,
-      color: "text-warning",
-      bg: "bg-warning/10",
-      border: "border-warning/20",
-    },
-    {
-      label: "Resolved",
-      value: summary?.resolved_incidents ?? 0,
-      icon: CheckCircle,
-      color: "text-success",
-      bg: "bg-success/10",
-      border: "border-success/20",
-    },
-  ];
+  const k8s = summary?.kubernetes;
+  const costByProfile = summary?.cost_by_profile || [];
 
-  const logStats: SubStat[] = [
+  // ── Headline KPI strip (cross-domain) ────────────────────────────────────
+  const openIncidents = summary?.open_incidents ?? 0;
+  const unhealthyPods = k8s?.total_unhealthy_pods ?? 0;
+  const savings = summary?.potential_monthly_savings;
+
+  const kpis: Kpi[] = [
+    {
+      label: "Open Incidents",
+      value: openIncidents,
+      icon: AlertTriangle,
+      color: openIncidents > 0 ? "text-warning" : "text-success",
+      bg: openIncidents > 0 ? "bg-warning/10" : "bg-success/10",
+      border: openIncidents > 0 ? "border-warning/20" : "border-success/20",
+      href: "/incidents",
+    },
+    {
+      label: "Unhealthy Pods",
+      value: unhealthyPods,
+      icon: Server,
+      color: unhealthyPods > 0 ? "text-danger" : "text-dark-400",
+      bg: unhealthyPods > 0 ? "bg-danger/10" : "bg-dark-700/20",
+      border: unhealthyPods > 0 ? "border-danger/20" : "border-dark-700/30",
+      href: "/kubernetes",
+    },
+    {
+      label: "Savings / mo",
+      value: savings != null ? `$${Number(savings).toFixed(2)}` : "—",
+      icon: TrendingDown,
+      color: "text-cteal",
+      bg: "bg-cteal/10",
+      border: "border-cteal/20",
+      href: "/aws/cost",
+    },
     {
       label: "Logs Analyzed",
       value: summary?.total_logs_analyzed ?? 0,
@@ -215,10 +255,11 @@ export default function DashboardPage() {
       color: "text-cpurple",
       bg: "bg-cpurple/10",
       border: "border-cpurple/20",
+      href: "/logs",
     },
   ];
 
-  const k8s = summary?.kubernetes;
+  // ── Per-card detail stats (headline numbers live in the KPI strip) ────────
   const k8sStats: SubStat[] = [
     {
       label: "Clusters",
@@ -236,29 +277,9 @@ export default function DashboardPage() {
       bg: "bg-primary-500/10",
       border: "border-primary-500/20",
     },
-    {
-      label: "Unhealthy",
-      value: k8s?.total_unhealthy_pods ?? 0,
-      icon: AlertTriangle,
-      color: "text-danger",
-      bg: "bg-danger/10",
-      border: "border-danger/20",
-    },
   ];
 
-  const costByProfile = summary?.cost_by_profile || [];
   const costStats: SubStat[] = [
-    {
-      label: "Total Savings / mo",
-      value:
-        summary?.potential_monthly_savings != null
-          ? `$${Number(summary.potential_monthly_savings).toFixed(2)}`
-          : "—",
-      icon: TrendingDown,
-      color: "text-cteal",
-      bg: "bg-cteal/10",
-      border: "border-cteal/20",
-    },
     {
       label: "Findings",
       value: summary?.cost_findings ?? 0,
@@ -267,18 +288,6 @@ export default function DashboardPage() {
       bg: "bg-success/10",
       border: "border-success/20",
     },
-    ...costByProfile.slice(0, 4).map((p: {
-      profile_name: string;
-      total_potential_savings: number;
-      findings_count: number;
-    }) => ({
-      label: p.profile_name,
-      value: `$${Number(p.total_potential_savings).toFixed(2)}`,
-      icon: DollarSign,
-      color: "text-warning",
-      bg: "bg-warning/10",
-      border: "border-warning/20",
-    })),
   ];
 
   return (
@@ -302,13 +311,23 @@ export default function DashboardPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        {/* Headline KPI strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+          {kpis.map((kpi) => (
+            <KpiTile key={kpi.label} kpi={kpi} loading={isLoading} />
+          ))}
+        </div>
+
+        {/* Content-sized two-column masonry — each card hugs its own content */}
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+          {/* Column 1 — Incidents (tall) + Logs (slim CTA) */}
+          <div className="space-y-6">
           <DashboardGroup
             title="Incidents"
             icon={AlertTriangle}
             iconColor="text-warning"
             href="/incidents"
-            subStats={incidentStats}
+            subStats={[]}
             loading={isLoading}
           >
             {!isLoading && summary?.recent_incidents?.length ? (
@@ -359,7 +378,7 @@ export default function DashboardPage() {
             icon={FileText}
             iconColor="text-cpurple"
             href="/logs"
-            subStats={logStats}
+            subStats={[]}
             loading={isLoading}
           >
             <p className="text-sm text-dark-400 leading-relaxed">
@@ -374,7 +393,10 @@ export default function DashboardPage() {
               </Link>
             </div>
           </DashboardGroup>
+          </div>
 
+          {/* Column 2 — Kubernetes + Cost */}
+          <div className="space-y-6">
           <DashboardGroup
             title="Kubernetes"
             icon={Box}
@@ -473,6 +495,7 @@ export default function DashboardPage() {
               </Link>
             </div>
           </DashboardGroup>
+          </div>
         </div>
     </PageLayout>
   );
