@@ -6,6 +6,7 @@ from app.config import get_settings
 from app.db.base import Base
 from app.db.session import engine
 from app.api.routes import auth, chat, logs, incidents, dashboard, aws, kubernetes
+import app.models  # noqa: F401 — registers all ORM models with Base for create_all
 from app.services.ollama_service import check_ollama_health
 
 settings = get_settings()
