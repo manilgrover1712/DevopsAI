@@ -24,7 +24,8 @@ async def login(request: Request, credentials: UserLogin, db: AsyncSession = Dep
             detail="Invalid email or password",
         )
 
-    token = create_access_token(user.id, user.role.value)
+    role_str = user.role if isinstance(user.role, str) else user.role.value
+    token = create_access_token(user.id, role_str)
     return Token(access_token=token)
 
 
