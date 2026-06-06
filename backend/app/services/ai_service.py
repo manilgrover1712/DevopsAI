@@ -1,4 +1,8 @@
-from app.services.ollama_service import query_ollama
+"""AI service — routes requests to the user's configured provider or global Ollama."""
+
+from typing import AsyncIterator
+
+from app.services.ollama_service import query_ollama, stream_ollama
 
 INFRA_CHAT_BASE_PROMPT = """You are OpsPilot AI, a DevOps infrastructure assistant.
 You help engineers with:
@@ -43,7 +47,7 @@ def _build_k8s_context() -> str:
                         lines.append(f"  Namespace '{ns}': {len(pods)} pods ({healthy} healthy, {unhealthy} unhealthy)")
                         for p in pods:
                             if not p.is_healthy:
-                                lines.append(f"    ⚠ {p.name} — {p.status} (restarts: {p.restarts})")
+                                lines.append(f"    ! {p.name} - {p.status} (restarts: {p.restarts})")
             except Exception:
                 lines.append("  (unable to fetch namespace/pod data)")
 
@@ -59,6 +63,7 @@ def _get_infra_chat_prompt() -> str:
     if k8s_ctx:
         return INFRA_CHAT_BASE_PROMPT + k8s_ctx + "\n\nUse the above live cluster data to answer questions about the user's infrastructure. Reference actual pod names, namespaces, and statuses when relevant."
     return INFRA_CHAT_BASE_PROMPT
+
 
 LOG_ANALYSIS_SYSTEM_PROMPT = """You are an expert log analyzer for DevOps teams.
 Analyze the provided logs and return:
@@ -82,18 +87,221 @@ Given the incident details, generate a Root Cause Analysis (RCA) that includes:
 Be thorough but concise."""
 
 
-async def chat_with_ai(message: str) -> str:
+# ---------------------------------------------------------------------------
+# Per-user AI config resolver
+# ---------------------------------------------------------------------------
+
+async def _get_user_ai_config(user_id: int, db) -> dict | None:
+    """Return {"provider", "model_name", "base_url", "api_key"} or None.
+
+    Returns None when the user has no active custom config, so callers can
+    fall back to the global Ollama instance.
+    """
+    if user_id is None or db is None:
+        return None
+    try:
+        from app.models.user_ai_config import UserAiConfig
+        from app.core.crypto import decrypt_secret
+        from sqlalchemy import select
+
+        result = await db.execute(
+            select(UserAiConfig).where(
+                UserAiConfig.user_id == user_id,
+                UserAiConfig.is_active == True,  # noqa: E712
+            )
+        )
+        cfg = result.scalar_one_or_none()
+        if not cfg:
+            return None
+        return {
+            "provider": cfg.provider,
+            "model_name": cfg.model_name,
+            "base_url": cfg.base_url,
+            "api_key": decrypt_secret(cfg.api_key_enc) if cfg.api_key_enc else None,
+        }
+    except Exception:
+        return None  # graceful fallback — never break the chat due to config errors
+
+
+# ---------------------------------------------------------------------------
+# Multi-provider query / stream helpers
+# ---------------------------------------------------------------------------
+
+async def query_ai(
+    prompt: str,
+    system_prompt: str = None,
+    *,
+    user_id: int = None,
+    db=None,
+) -> str:
+    """Route to user's configured AI provider, or global Ollama fallback."""
+    cfg = await _get_user_ai_config(user_id, db)
+    if not cfg:
+        return await query_ollama(prompt, system_prompt)
+
+    provider = cfg["provider"]
+    model = cfg["model_name"]
+    api_key = cfg["api_key"]
+    base_url = cfg["base_url"]
+
+    if provider == "ollama":
+        return await query_ollama(prompt, system_prompt, _base_url=base_url, _model=model)
+
+    if provider in ("openai", "openai_compatible"):
+        try:
+            import openai  # noqa: PLC0415
+
+            client = openai.AsyncOpenAI(
+                api_key=api_key or "none",
+                base_url=(base_url or "https://api.openai.com/v1").rstrip("/"),
+            )
+            messages = []
+            if system_prompt:
+                messages.append({"role": "system", "content": system_prompt[:8000]})
+            messages.append({"role": "user", "content": prompt[:6000]})
+            resp = await client.chat.completions.create(model=model, messages=messages)
+            return resp.choices[0].message.content or ""
+        except Exception as e:
+            return f"Error (OpenAI provider): {e}"
+
+    if provider == "anthropic":
+        try:
+            import anthropic  # noqa: PLC0415
+
+            client = anthropic.AsyncAnthropic(api_key=api_key or "")
+            kwargs: dict = {}
+            if system_prompt:
+                kwargs["system"] = system_prompt[:8000]
+            msg = await client.messages.create(
+                model=model,
+                max_tokens=2048,
+                messages=[{"role": "user", "content": prompt[:6000]}],
+                **kwargs,
+            )
+            return msg.content[0].text if msg.content else ""
+        except Exception as e:
+            return f"Error (Anthropic provider): {e}"
+
+    # Unknown provider — fall back to Ollama
+    return await query_ollama(prompt, system_prompt)
+
+
+async def stream_ai(
+    prompt: str,
+    system_prompt: str = None,
+    *,
+    user_id: int = None,
+    db=None,
+) -> AsyncIterator[str]:
+    """Streaming variant — yields string tokens.
+
+    Routes to the user's configured provider when available, otherwise
+    falls back to the global Ollama instance.
+    """
+    cfg = await _get_user_ai_config(user_id, db)
+    if not cfg:
+        async for chunk in stream_ollama(prompt, system_prompt):
+            yield chunk
+        return
+
+    provider = cfg["provider"]
+    model = cfg["model_name"]
+    api_key = cfg["api_key"]
+    base_url = cfg["base_url"]
+
+    if provider == "ollama":
+        async for chunk in stream_ollama(prompt, system_prompt, _base_url=base_url, _model=model):
+            yield chunk
+        return
+
+    if provider in ("openai", "openai_compatible"):
+        try:
+            import openai  # noqa: PLC0415
+
+            client = openai.AsyncOpenAI(
+                api_key=api_key or "none",
+                base_url=(base_url or "https://api.openai.com/v1").rstrip("/"),
+            )
+            messages = []
+            if system_prompt:
+                messages.append({"role": "system", "content": system_prompt[:8000]})
+            messages.append({"role": "user", "content": prompt[:6000]})
+            stream = await client.chat.completions.create(
+                model=model, messages=messages, stream=True
+            )
+            async for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+        except Exception as e:
+            yield f"Error (OpenAI provider): {e}"
+        return
+
+    if provider == "anthropic":
+        try:
+            import anthropic  # noqa: PLC0415
+
+            client = anthropic.AsyncAnthropic(api_key=api_key or "")
+            kwargs: dict = {}
+            if system_prompt:
+                kwargs["system"] = system_prompt[:8000]
+            async with client.messages.stream(
+                model=model,
+                max_tokens=2048,
+                messages=[{"role": "user", "content": prompt[:6000]}],
+                **kwargs,
+            ) as stream:
+                async for text in stream.text_stream:
+                    yield text
+        except Exception as e:
+            yield f"Error (Anthropic provider): {e}"
+        return
+
+    # Unknown provider — fall back to Ollama
+    async for chunk in stream_ollama(prompt, system_prompt):
+        yield chunk
+
+
+# ---------------------------------------------------------------------------
+# Public API: domain-specific functions used by route handlers
+# ---------------------------------------------------------------------------
+
+async def chat_with_ai(
+    message: str,
+    user_id: int | None = None,
+    db=None,
+) -> str:
     """Process an infrastructure chat message through the AI."""
-    return await query_ollama(message, system_prompt=_get_infra_chat_prompt())
+    return await query_ai(
+        message,
+        system_prompt=_get_infra_chat_prompt(),
+        user_id=user_id,
+        db=db,
+    )
 
 
-async def analyze_logs(raw_log: str) -> str:
+async def chat_with_ai_stream(
+    message: str,
+    user_id: int | None = None,
+    db=None,
+) -> AsyncIterator[str]:
+    """Stream an infrastructure chat response token-by-token."""
+    system_prompt = _get_infra_chat_prompt()
+    async for chunk in stream_ai(message, system_prompt, user_id=user_id, db=db):
+        yield chunk
+
+
+async def analyze_logs(raw_log: str, user_id: int | None = None, db=None) -> str:
     """Analyze logs using AI and return insights."""
     prompt = f"Analyze the following logs:\n\n```\n{raw_log}\n```"
-    return await query_ollama(prompt, system_prompt=LOG_ANALYSIS_SYSTEM_PROMPT)
+    return await query_ai(prompt, system_prompt=LOG_ANALYSIS_SYSTEM_PROMPT, user_id=user_id, db=db)
 
 
-async def generate_incident_rca(title: str, description: str) -> str:
+async def generate_incident_rca(
+    title: str,
+    description: str,
+    user_id: int | None = None,
+    db=None,
+) -> str:
     """Generate an AI-powered Root Cause Analysis for an incident."""
     prompt = f"Generate an RCA for this incident:\n\nTitle: {title}\nDescription: {description}"
-    return await query_ollama(prompt, system_prompt=INCIDENT_RCA_SYSTEM_PROMPT)
+    return await query_ai(prompt, system_prompt=INCIDENT_RCA_SYSTEM_PROMPT, user_id=user_id, db=db)

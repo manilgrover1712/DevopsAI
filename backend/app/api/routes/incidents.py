@@ -125,7 +125,7 @@ async def generate_rca(
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
 
-    rca = await generate_incident_rca(incident.title, incident.description or "")
+    rca = await generate_incident_rca(incident.title, incident.description or "", user_id=current_user.id, db=db)
     incident.ai_summary = rca
     await db.commit()
     await db.refresh(incident)
