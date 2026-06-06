@@ -5,9 +5,7 @@ from app.db.base import Base
 
 class UserRole(str, enum.Enum):
     ADMIN = "admin"
-    DEVOPS_ENGINEER = "devops_engineer"
     VIEWER = "viewer"
-    SECURITY_TEAM = "security_team"
 
 
 class User(Base):
