@@ -1,15 +1,27 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 from app.models.user import UserRole
 
 
-class UserCreate(BaseModel):
-    email: str
-    username: str
-    password: str
+class AdminUserCreate(BaseModel):
+    email: EmailStr
+    username: str = Field(min_length=2, max_length=64)
+    password: str = Field(min_length=8, max_length=128)
     full_name: Optional[str] = None
     role: UserRole = UserRole.VIEWER
+    permissions: List[str] = []
+
+
+class AdminUserUpdate(BaseModel):
+    role: Optional[UserRole] = None
+    permissions: Optional[List[str]] = None
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class UserLogin(BaseModel):
@@ -23,10 +35,16 @@ class UserResponse(BaseModel):
     username: str
     full_name: Optional[str]
     role: UserRole
+    permissions: List[str] = []
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = {"from_attributes": True}
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def coerce_null_permissions(cls, v):
+        """SQLAlchemy returns NULL for rows created before this column was added."""
+        return v if v is not None else []
 
 
 class Token(BaseModel):

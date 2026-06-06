@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     # Actions
     enable_k8s_write_actions: bool = True
 
+    # Kubernetes client (seconds) — prevents hung API calls from blocking the server
+    k8s_request_timeout_seconds: float = 5.0
+    k8s_chat_context_timeout_seconds: float = 15.0
+
     # CORS
     cors_allow_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
@@ -41,6 +45,12 @@ class Settings(BaseSettings):
     # Secrets at rest
     # Use: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
     credential_encryption_key: str = ""
+
+    # RBAC: no public signup. First user is created when DB is empty if password is set.
+    # If this email already exists, it is promoted to admin on each startup when not admin.
+    bootstrap_admin_email: str = ""
+    bootstrap_admin_password: str = ""
+    bootstrap_admin_full_name: str = ""
 
     def cors_origins_list(self) -> List[str]:
         return [o.strip() for o in self.cors_allow_origins.split(",") if o.strip()]

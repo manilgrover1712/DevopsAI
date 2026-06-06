@@ -28,8 +28,12 @@ def propose_action(message: str) -> Optional[ProposedAction]:
     namespace = _extract_namespace(msg) or "default"
     cluster = _extract_cluster(msg)
 
-    # Scale deployment
-    m = re.search(r"\bscale\s+([a-z0-9-]+)\s+to\s+(\d+)\s+replicas?\b", msg, re.IGNORECASE)
+    # Scale deployment — e.g. "scale [deployment] api to 3 replicas"
+    m = re.search(
+        r"\bscale\s+(?:deployment\s+|deploy\s+)?([a-z0-9][a-z0-9-]*)\s+to\s+(\d+)\s+replicas?\b",
+        msg,
+        re.IGNORECASE,
+    )
     if m:
         name = m.group(1)
         replicas = int(m.group(2))
@@ -42,10 +46,14 @@ def propose_action(message: str) -> Optional[ProposedAction]:
             params={"deployment_name": name, "replicas": replicas},
         )
 
-    # Restart deployment
-    m = re.search(r"\b(restart|rollout\s+restart)\s+(deployment\s+)?([a-z0-9-]+)\b", msg, re.IGNORECASE)
+    # Restart deployment — e.g. "rollout restart [deployment] api" / "restart deployment api"
+    m = re.search(
+        r"\b(?:rollout\s+restart|restart)\s+(?:deployment\s+|deploy\s+)?([a-z0-9][a-z0-9-]*)\b",
+        msg,
+        re.IGNORECASE,
+    )
     if m:
-        name = m.group(3)
+        name = m.group(1)
         return ProposedAction(
             type="k8s_restart_deployment",
             title="Restart Kubernetes Deployment",

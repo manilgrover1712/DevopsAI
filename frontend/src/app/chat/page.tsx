@@ -1,32 +1,29 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
-import { chatApi } from "@/lib/api";
-import { useAuthStore } from "@/stores/auth";
-import Sidebar from "@/components/Sidebar";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { chatApi, ProposedActionFrame } from "@/lib/api";
+import { useRequireFeature } from "@/hooks/useRequireFeature";
+import { PageLayout } from "@/components/PageLayout";
 import ReactMarkdown from "react-markdown";
 import { Send, Bot, User, Sparkles, ShieldCheck, X } from "lucide-react";
 import toast from "react-hot-toast";
 
 interface Message { id?: number; role: "user" | "assistant"; content: string }
+interface PendingAction { action_token: string; plan_md: string }
+interface ChatHistoryItem { id: number; message: string; response: string | null }
 
 export default function ChatPage() {
-  const router = useRouter();
-  const { fetchUser, user } = useAuthStore();
+  const user = useRequireFeature("chat");
+  const queryClient = useQueryClient();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [streaming, setStreaming] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const [pendingAction, setPendingAction] = useState<any>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
-  useEffect(() => {
-    if (!localStorage.getItem("token")) { router.push("/login"); return; }
-    fetchUser();
-  }, [fetchUser, router]);
-
-  const { data: history } = useQuery({
+  const { data: history } = useQuery<ChatHistoryItem[]>({
     queryKey: ["chatHistory"],
     queryFn: () => chatApi.history().then((r) => r.data),
     enabled: !!user,
@@ -35,7 +32,7 @@ export default function ChatPage() {
   useEffect(() => {
     if (history) {
       const msgs: Message[] = [];
-      history.forEach((h: any) => {
+      history.forEach((h) => {
         msgs.push({ id: h.id, role: "user", content: h.message });
         if (h.response) msgs.push({ id: h.id, role: "assistant", content: h.response });
       });
@@ -51,14 +48,50 @@ export default function ChatPage() {
     setInput("");
     setMessages((prev) => [...prev, { role: "user", content: userMsg }]);
     setSending(true);
+    setStreaming(true);
+
+    // Placeholder assistant message we mutate as tokens arrive.
+    let assistantStarted = false;
+    const appendToken = (content: string) => {
+      setStreaming(false);
+      setMessages((prev) => {
+        if (!assistantStarted) {
+          assistantStarted = true;
+          return [...prev, { role: "assistant", content }];
+        }
+        const next = [...prev];
+        next[next.length - 1] = { role: "assistant", content: next[next.length - 1].content + content };
+        return next;
+      });
+    };
+
     try {
-      const { data } = await chatApi.send({ message: userMsg });
-      setMessages((prev) => [...prev, { role: "assistant", content: data.response }]);
-      if (data.proposed_action) setPendingAction(data.proposed_action);
+      await chatApi.stream(userMsg, {
+        onToken: appendToken,
+        onAction: (frame: ProposedActionFrame) => {
+          setStreaming(false);
+          setMessages((prev) => [...prev, { role: "assistant", content: frame.plan_md }]);
+          setPendingAction({ action_token: frame.action_token, plan_md: frame.plan_md });
+        },
+        onError: (detail) => {
+          toast.error(detail || "Failed to get AI response");
+          if (!assistantStarted) {
+            setMessages((prev) => [...prev, { role: "assistant", content: "Sorry, I encountered an error. Please try again." }]);
+          }
+        },
+        onDone: () => {
+          queryClient.invalidateQueries({ queryKey: ["chatHistory"] });
+        },
+      });
     } catch {
       toast.error("Failed to get AI response");
-      setMessages((prev) => [...prev, { role: "assistant", content: "Sorry, I encountered an error. Please try again." }]);
-    } finally { setSending(false); }
+      if (!assistantStarted) {
+        setMessages((prev) => [...prev, { role: "assistant", content: "Sorry, I encountered an error. Please try again." }]);
+      }
+    } finally {
+      setSending(false);
+      setStreaming(false);
+    }
   };
 
   const handleConfirmAction = async () => {
@@ -68,8 +101,10 @@ export default function ChatPage() {
       const { data } = await chatApi.send({ message: "[confirm]", confirm_action: true, action_token: pendingAction.action_token });
       setMessages((prev) => [...prev, { role: "assistant", content: data.response }]);
       setPendingAction(null);
-    } catch (err: any) {
-      toast.error(err.response?.data?.detail || "Failed to execute action");
+      queryClient.invalidateQueries({ queryKey: ["chatHistory"] });
+    } catch (err) {
+      const detail = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail;
+      toast.error(detail || "Failed to execute action");
     } finally {
       setSending(false);
     }
@@ -83,9 +118,7 @@ export default function ChatPage() {
   ];
 
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="ml-64 flex-1 flex flex-col h-screen">
+    <PageLayout variant="chat">
         <div className="px-6 py-4 border-b border-dark-700/50 bg-dark-900/40 backdrop-blur-sm">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center">
@@ -98,7 +131,7 @@ export default function ChatPage() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-6 space-y-5">
+        <div className="flex-1 min-w-0 overflow-y-auto px-6 py-6 space-y-5">
           {messages.length === 0 && (
             <div className="flex flex-col items-center justify-center h-full -mt-10">
               <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-500/20 to-primary-700/20 border border-primary-500/20 flex items-center justify-center mb-5">
@@ -126,7 +159,7 @@ export default function ChatPage() {
                   <Bot className="w-4 h-4 text-primary-400" />
                 </div>
               )}
-              <div className={`max-w-[70%] rounded-2xl px-4 py-3 ${
+              <div className={`max-w-[70%] min-w-0 break-words rounded-2xl px-4 py-3 ${
                 msg.role === "user"
                   ? "bg-primary-600 text-white shadow-lg shadow-primary-600/10"
                   : "bg-dark-800/70 border border-dark-700/40 text-dark-100"
@@ -145,7 +178,7 @@ export default function ChatPage() {
             </div>
           ))}
 
-          {sending && (
+          {streaming && (
             <div className="flex gap-3">
               <div className="w-8 h-8 rounded-lg bg-primary-600/15 border border-primary-600/20 flex items-center justify-center">
                 <Bot className="w-4 h-4 text-primary-400" />
@@ -195,7 +228,6 @@ export default function ChatPage() {
             </button>
           </div>
         </div>
-      </main>
-    </div>
+    </PageLayout>
   );
 }

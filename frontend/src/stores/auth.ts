@@ -7,6 +7,7 @@ interface User {
   username: string;
   full_name: string | null;
   role: string;
+  permissions: string[];
 }
 
 interface AuthState {
@@ -14,7 +15,6 @@ interface AuthState {
   token: string | null;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, username: string, password: string, fullName?: string) => Promise<void>;
   logout: () => void;
   fetchUser: () => Promise<void>;
   initialize: () => void;
@@ -40,10 +40,6 @@ export const useAuthStore = create<AuthState>((set) => ({
     // Fetch user profile
     const { data: user } = await authApi.me();
     set({ user });
-  },
-
-  register: async (email, username, password, fullName) => {
-    await authApi.register({ email, username, password, full_name: fullName });
   },
 
   logout: () => {

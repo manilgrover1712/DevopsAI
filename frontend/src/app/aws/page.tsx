@@ -1,19 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { awsApi } from "@/lib/api";
-import { useAuthStore } from "@/stores/auth";
-import Sidebar from "@/components/Sidebar";
+import { awsApi, AwsProfilesResponse, AwsSavedCredential } from "@/lib/api";
+import { useRequireFeature } from "@/hooks/useRequireFeature";
+import { AWS_COMMON_REGIONS } from "@/lib/awsRegions";
+import { PageLayout } from "@/components/PageLayout";
+import { LoadingSpinner } from "@/components/LoadingSkeleton";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Cloud, Plus, CheckCircle, XCircle, Loader2, Trash2, Wifi, Eye, EyeOff, RefreshCw } from "lucide-react";
 import toast from "react-hot-toast";
 
 interface TestResult { success: boolean; account_id?: string; arn?: string; error?: string }
 
 export default function AwsPage() {
-  const router = useRouter();
-  const { fetchUser, user } = useAuthStore();
+  const user = useRequireFeature("aws");
   const queryClient = useQueryClient();
   const [showAddForm, setShowAddForm] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
@@ -22,18 +24,17 @@ export default function AwsPage() {
   const [form, setForm] = useState({ profile_name: "", aws_access_key_id: "", aws_secret_access_key: "", aws_session_token: "", region: "us-east-1" });
   const [manualTestResult, setManualTestResult] = useState<TestResult | null>(null);
   const [manualTesting, setManualTesting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AwsSavedCredential | null>(null);
 
-  useEffect(() => {
-    if (!localStorage.getItem("token")) { router.push("/login"); return; }
-    fetchUser();
-  }, [fetchUser, router]);
-
-  const { data: profiles, isLoading } = useQuery({
+  const { data: profiles, isLoading } = useQuery<AwsProfilesResponse>({
     queryKey: ["awsProfiles"], queryFn: () => awsApi.getProfiles().then((r) => r.data), enabled: !!user,
   });
 
   const saveMutation = useMutation({
-    mutationFn: () => { const d: any = { ...form }; if (!d.aws_session_token) delete d.aws_session_token; return awsApi.saveCredentials(d); },
+    mutationFn: () => {
+      const { aws_session_token, ...rest } = form;
+      return awsApi.saveCredentials(aws_session_token ? { ...rest, aws_session_token } : rest);
+    },
     onSuccess: () => { toast.success("Saved"); setShowAddForm(false); setForm({ profile_name: "", aws_access_key_id: "", aws_secret_access_key: "", aws_session_token: "", region: "us-east-1" }); setManualTestResult(null); queryClient.invalidateQueries({ queryKey: ["awsProfiles"] }); },
     onError: () => toast.error("Failed"),
   });
@@ -60,37 +61,41 @@ export default function AwsPage() {
       const { data } = await awsApi.testConnection({ aws_access_key_id: form.aws_access_key_id, aws_secret_access_key: form.aws_secret_access_key, aws_session_token: form.aws_session_token || undefined, region: form.region });
       setManualTestResult(data);
       data.success ? toast.success(`Connected — ${data.account_id}`) : toast.error(data.error || "Failed");
-    } catch { toast.error("Test failed"); }
-    finally { setManualTesting(false); }
+    } catch (err: unknown) {
+      const ax = err as { response?: { status?: number; data?: { detail?: string } } };
+      toast.error(ax.response?.data?.detail || "Test failed");
+    } finally { setManualTesting(false); }
   };
 
-  const regions = ["us-east-1","us-east-2","us-west-1","us-west-2","eu-west-1","eu-west-2","eu-central-1","ap-south-1","ap-southeast-1","ap-southeast-2","ap-northeast-1","sa-east-1","ca-central-1"];
+  const isAdmin = user?.role === "admin";
 
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="ml-64 flex-1 p-8 min-h-screen">
+    <PageLayout>
         <div className="page-header flex items-center justify-between">
           <div><h1 className="page-title">AWS Configuration</h1><p className="page-subtitle">Manage credentials and test connections</p></div>
-          <button onClick={() => setShowAddForm(!showAddForm)} className="btn-primary flex items-center gap-2 text-sm"><Plus className="w-4 h-4" /> Add Credentials</button>
+          {isAdmin ? (
+            <button type="button" onClick={() => setShowAddForm(!showAddForm)} className="btn-primary flex items-center gap-2 text-sm"><Plus className="w-4 h-4" /> Add Credentials</button>
+          ) : (
+            <p className="text-xs text-dark-500 max-w-xs text-right">Only administrators can add or remove saved AWS keys. You can still use detected profiles and run scans if your environment provides them.</p>
+          )}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="card">
             <h2 className="section-title mb-1"><RefreshCw className="w-5 h-5 text-primary-400" /> Auto-Detected Profiles</h2>
             <p className="text-xs text-dark-500 mb-4">From ~/.aws/credentials and ~/.aws/config</p>
-            {isLoading ? <div className="text-center py-8 text-dark-400 text-sm">Scanning...</div>
+            {isLoading ? <LoadingSpinner label="Scanning profiles…" />
             : !profiles?.detected_profiles?.length ? (
               <div className="empty-state !py-8"><Cloud className="empty-icon !w-10 !h-10" /><p className="empty-text">No profiles detected</p><p className="empty-hint">Configure ~/.aws/credentials or add manually</p></div>
             ) : (
               <div className="space-y-2">
-                {profiles.detected_profiles.map((p: any) => {
+                {profiles.detected_profiles.map((p) => {
                   const result = testResults[p.profile_name];
                   return (
                     <div key={p.profile_name} className="bg-dark-900/50 border border-dark-700/30 rounded-xl p-4">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-3">
-                          <Cloud className="w-5 h-5 text-orange-400" />
+                          <Cloud className="w-5 h-5 text-corange" />
                         <div><p className="text-sm font-medium text-dark-100">{p.profile_name}</p><p className="text-xs text-dark-500">Region: {p.region || "not set"}</p></div>
                         </div>
                         <button onClick={() => handleTestProfile(p.profile_name)} disabled={testingProfile === p.profile_name} className="btn-secondary !px-3 !py-1.5 text-xs flex items-center gap-1.5">
@@ -98,11 +103,11 @@ export default function AwsPage() {
                         </button>
                       </div>
                       {result && (
-                        <div className={`mt-3 p-3 rounded-lg text-xs ${result.success ? "bg-emerald-500/10 border border-emerald-500/20" : "bg-red-500/10 border border-red-500/20"}`}>
+                        <div className={`mt-3 p-3 rounded-lg text-xs ${result.success ? "bg-success/10 border border-success/20" : "bg-danger/10 border border-danger/20"}`}>
                           {result.success ? (
-                            <div className="flex items-start gap-2"><CheckCircle className="w-4 h-4 text-emerald-400 mt-0.5" /><div><p className="text-emerald-400 font-medium">Connected</p><p className="text-emerald-300/60 mt-0.5">Account: {result.account_id}</p></div></div>
+                            <div className="flex items-start gap-2"><CheckCircle className="w-4 h-4 text-success mt-0.5" /><div><p className="text-success font-medium">Connected</p><p className="text-success/60 mt-0.5">Account: {result.account_id}</p></div></div>
                           ) : (
-                            <div className="flex items-start gap-2"><XCircle className="w-4 h-4 text-red-400 mt-0.5" /><div><p className="text-red-400 font-medium">Failed</p><p className="text-red-300/60 mt-0.5">{result.error}</p></div></div>
+                            <div className="flex items-start gap-2"><XCircle className="w-4 h-4 text-danger mt-0.5" /><div><p className="text-danger font-medium">Failed</p><p className="text-danger/60 mt-0.5">{result.error}</p></div></div>
                           )}
                         </div>
                       )}
@@ -114,15 +119,15 @@ export default function AwsPage() {
           </div>
 
           <div className="card">
-            <h2 className="section-title mb-4"><Cloud className="w-5 h-5 text-blue-400" /> Saved Credentials</h2>
+            <h2 className="section-title mb-4"><Cloud className="w-5 h-5 text-info" /> Saved Credentials</h2>
             {!profiles?.saved_credentials?.length ? (
-              <div className="empty-state !py-8"><Cloud className="empty-icon !w-10 !h-10" /><p className="empty-text">No saved credentials</p><p className="empty-hint">Click &quot;Add Credentials&quot; to add AWS keys</p></div>
+              <div className="empty-state !py-8"><Cloud className="empty-icon !w-10 !h-10" /><p className="empty-text">No saved credentials</p><p className="empty-hint">{isAdmin ? "Click &quot;Add Credentials&quot; to add AWS keys" : "Ask an administrator to configure saved credentials if needed."}</p></div>
             ) : (
               <div className="space-y-2">
-                {profiles.saved_credentials.map((c: any) => (
+                {profiles.saved_credentials.map((c) => (
                   <div key={c.id} className="bg-dark-900/50 border border-dark-700/30 rounded-xl p-4 flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <div className={`w-2.5 h-2.5 rounded-full ${c.is_verified ? "bg-emerald-400" : "bg-dark-500"}`} />
+                      <div className={`w-2.5 h-2.5 rounded-full ${c.is_verified ? "bg-success" : "bg-dark-500"}`} />
                       <div>
                         <p className="text-sm font-medium text-dark-100">{c.profile_name}</p>
                         <p className="text-xs text-dark-500">{c.aws_access_key_id.substring(0, 8)}•••• · {c.region}</p>
@@ -130,7 +135,9 @@ export default function AwsPage() {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className={`badge ${c.is_verified ? "badge-green" : "badge-gray"}`}>{c.is_verified ? "Verified" : "Unverified"}</span>
-                      <button onClick={() => deleteMutation.mutate(c.id)} className="text-dark-500 hover:text-red-400 transition-colors"><Trash2 className="w-4 h-4" /></button>
+                      {isAdmin && (
+                        <button type="button" onClick={() => setDeleteTarget(c)} className="text-dark-500 hover:text-danger transition-colors"><Trash2 className="w-4 h-4" /></button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -139,12 +146,12 @@ export default function AwsPage() {
           </div>
         </div>
 
-        {showAddForm && (
+        {showAddForm && isAdmin && (
           <div className="card mt-6">
             <h2 className="section-title mb-4"><Plus className="w-5 h-5 text-primary-400" /> Add AWS Credentials</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div><label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Profile Name</label><input className="input" placeholder="e.g. production" value={form.profile_name} onChange={(e) => setForm({ ...form, profile_name: e.target.value })} /></div>
-              <div><label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Region</label><select className="input" value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })}>{regions.map((r) => <option key={r} value={r}>{r}</option>)}</select></div>
+              <div><label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Region</label><select className="input" value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })}>{AWS_COMMON_REGIONS.map((r) => <option key={r.code} value={r.code}>{r.code} — {r.label}</option>)}</select></div>
               <div><label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Access Key ID</label><input className="input font-mono text-sm" placeholder="AKIA..." value={form.aws_access_key_id} onChange={(e) => setForm({ ...form, aws_access_key_id: e.target.value })} /></div>
               <div>
                 <label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Secret Access Key</label>
@@ -156,11 +163,11 @@ export default function AwsPage() {
               <div className="md:col-span-2"><label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Session Token (optional)</label><input className="input font-mono text-sm" placeholder="Optional" value={form.aws_session_token} onChange={(e) => setForm({ ...form, aws_session_token: e.target.value })} /></div>
             </div>
             {manualTestResult && (
-              <div className={`mt-4 p-4 rounded-xl text-sm ${manualTestResult.success ? "bg-emerald-500/10 border border-emerald-500/20" : "bg-red-500/10 border border-red-500/20"}`}>
+              <div className={`mt-4 p-4 rounded-xl text-sm ${manualTestResult.success ? "bg-success/10 border border-success/20" : "bg-danger/10 border border-danger/20"}`}>
                 {manualTestResult.success ? (
-                  <div className="flex items-start gap-3"><CheckCircle className="w-5 h-5 text-emerald-400 mt-0.5" /><div><p className="text-emerald-400 font-medium">Connected</p><p className="text-emerald-300/60 text-xs mt-1">Account: {manualTestResult.account_id} · ARN: {manualTestResult.arn}</p></div></div>
+                  <div className="flex items-start gap-3"><CheckCircle className="w-5 h-5 text-success mt-0.5" /><div><p className="text-success font-medium">Connected</p><p className="text-success/60 text-xs mt-1">Account: {manualTestResult.account_id} · ARN: {manualTestResult.arn}</p></div></div>
                 ) : (
-                  <div className="flex items-start gap-3"><XCircle className="w-5 h-5 text-red-400 mt-0.5" /><div><p className="text-red-400 font-medium">Failed</p><p className="text-red-300/60 text-xs mt-1">{manualTestResult.error}</p></div></div>
+                  <div className="flex items-start gap-3"><XCircle className="w-5 h-5 text-danger mt-0.5" /><div><p className="text-danger font-medium">Failed</p><p className="text-danger/60 text-xs mt-1">{manualTestResult.error}</p></div></div>
                 )}
               </div>
             )}
@@ -175,7 +182,18 @@ export default function AwsPage() {
             </div>
           </div>
         )}
-      </main>
-    </div>
+        <ConfirmDialog
+          open={!!deleteTarget}
+          destructive
+          title="Delete saved credential?"
+          message={deleteTarget ? <>This removes the encrypted AWS keys for <span className="font-medium text-dark-100">{deleteTarget.profile_name}</span>. This can&apos;t be undone.</> : null}
+          confirmLabel="Delete"
+          loading={deleteMutation.isPending}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => {
+            if (deleteTarget) deleteMutation.mutate(deleteTarget.id, { onSettled: () => setDeleteTarget(null) });
+          }}
+        />
+    </PageLayout>
   );
 }

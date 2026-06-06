@@ -17,4 +17,5 @@ celery_app.conf.update(
     enable_utc=True,
     task_track_started=True,
     task_time_limit=30 * 60,
+    imports=("app.tasks.celery_tasks",),
 )
