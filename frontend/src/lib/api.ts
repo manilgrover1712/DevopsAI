@@ -152,4 +152,13 @@ export const awsApi = {
   deleteCredential: (id: number) => api.delete(`/aws/credentials/${id}`),
 };
 
+// Per-user AI model configuration
+export const aiConfigApi = {
+  get: () => api.get("/ai-config"),
+  save: (data: { provider: string; model_name: string; base_url?: string; api_key?: string }) =>
+    api.put("/ai-config", data),
+  remove: () => api.delete("/ai-config"),
+  test: () => api.post("/ai-config/test"),
+};
+
 export default api;
