@@ -2,6 +2,46 @@ import axios from "axios";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
+// ─── Shared types ────────────────────────────────────────────────────────────
+
+export interface LogEntry {
+  id: number;
+  source: string;
+  severity: string;
+  raw_log: string;
+  filename?: string | null;
+  ai_analysis?: string | null;
+  created_at: string;
+}
+
+export interface AwsSavedCredential {
+  id: number;
+  profile_name: string;
+  aws_access_key_id: string;
+  region: string;
+  is_active: boolean;
+  is_verified: boolean;
+  source: string;
+  created_at: string;
+}
+
+export interface AwsDetectedProfile {
+  profile_name: string;
+  region?: string | null;
+  source?: string;
+}
+
+export interface AwsProfilesResponse {
+  detected_profiles: AwsDetectedProfile[];
+  saved_credentials: AwsSavedCredential[];
+}
+
+export interface ProposedActionFrame {
+  action_token: string;
+  plan_md: string;
+  action_type?: string;
+}
+
 const api = axios.create({
   baseURL: `${API_URL}/api`,
   headers: { "Content-Type": "application/json" },
@@ -44,6 +84,60 @@ export const chatApi = {
   send: (payload: { message: string; confirm_action?: boolean; action_token?: string }) =>
     api.post("/chat", payload),
   history: (limit = 50) => api.get(`/chat/history?limit=${limit}`),
+
+  /** SSE streaming — POST /api/chat/stream, fires callbacks per frame. */
+  stream: async (
+    message: string,
+    callbacks: {
+      onToken?: (chunk: string) => void;
+      onAction?: (frame: ProposedActionFrame) => void;
+      onError?: (detail: string) => void;
+      onDone?: () => void;
+    }
+  ) => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    const resp = await fetch(`${API_URL}/api/chat/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ message }),
+    });
+
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      callbacks.onError?.(txt || `HTTP ${resp.status}`);
+      return;
+    }
+
+    const reader = resp.body?.getReader();
+    if (!reader) { callbacks.onError?.("No response body"); return; }
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        const raw = line.slice(6).trim();
+        if (!raw || raw === "[DONE]") continue;
+        try {
+          const frame = JSON.parse(raw);
+          if (frame.type === "token") callbacks.onToken?.(frame.content ?? "");
+          else if (frame.type === "action") callbacks.onAction?.(frame as ProposedActionFrame);
+          else if (frame.type === "error") callbacks.onError?.(frame.detail ?? "Unknown error");
+        } catch { /* ignore malformed frames */ }
+      }
+    }
+    callbacks.onDone?.();
+  },
 };
 
 // Logs
@@ -122,6 +216,42 @@ export const k8sApi = {
     if (container) params.append("container", container);
     return api.get(`/k8s/pods/${podName}/logs?${params}`);
   },
+  overview: (cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams();
+    if (cluster) params.append("cluster", cluster);
+    params.append("namespace", namespace);
+    return api.get(`/k8s/overview?${params}`);
+  },
+  deployments: (cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams();
+    if (cluster) params.append("cluster", cluster);
+    params.append("namespace", namespace);
+    return api.get(`/k8s/deployments?${params}`);
+  },
+  services: (cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams();
+    if (cluster) params.append("cluster", cluster);
+    params.append("namespace", namespace);
+    return api.get(`/k8s/services?${params}`);
+  },
+  statefulsets: (cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams();
+    if (cluster) params.append("cluster", cluster);
+    params.append("namespace", namespace);
+    return api.get(`/k8s/statefulsets?${params}`);
+  },
+  daemonsets: (cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams();
+    if (cluster) params.append("cluster", cluster);
+    params.append("namespace", namespace);
+    return api.get(`/k8s/daemonsets?${params}`);
+  },
+  ingresses: (cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams();
+    if (cluster) params.append("cluster", cluster);
+    params.append("namespace", namespace);
+    return api.get(`/k8s/ingresses?${params}`);
+  },
   scan: (cluster?: string, namespace = "default") => {
     const params = new URLSearchParams();
     if (cluster) params.append("cluster", cluster);
@@ -150,6 +280,47 @@ export const awsApi = {
   testProfile: (profileName: string) => api.post(`/aws/test-profile/${profileName}`),
   verifyCredential: (id: number) => api.patch(`/aws/credentials/${id}/verify`),
   deleteCredential: (id: number) => api.delete(`/aws/credentials/${id}`),
+};
+
+// Cost (AWS Cost Explorer + reports)
+export const costApi = {
+  summary: () => api.get("/cost/summary"),
+  reports: (params?: { limit?: number; profile_name?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.limit != null) qs.append("limit", String(params.limit));
+    if (params?.profile_name) qs.append("profile_name", params.profile_name);
+    const q = qs.toString();
+    return api.get(`/cost/reports${q ? `?${q}` : ""}`);
+  },
+  explorer: (data: {
+    profile_name?: string;
+    credential_id?: number;
+    region?: string;
+    days?: number;
+  }) => api.post("/cost-explorer/query", data),
+  scan: (data: {
+    profile_name?: string;
+    credential_id?: number;
+    region?: string;
+    async_scan?: boolean;
+  }) => api.post("/cost/scan", data),
+  resetReports: () => api.delete("/cost/reports"),
+};
+
+// Users (admin)
+export const usersApi = {
+  list: () => api.get("/users"),
+  create: (data: {
+    email: string;
+    username: string;
+    password: string;
+    full_name?: string;
+    role?: string;
+    permissions?: string[];
+  }) => api.post("/users", data),
+  update: (id: number, data: { role?: string; permissions?: string[]; password?: string }) =>
+    api.patch(`/users/${id}`, data),
+  remove: (id: number) => api.delete(`/users/${id}`),
 };
 
 // Per-user AI model configuration
