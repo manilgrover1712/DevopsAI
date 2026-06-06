@@ -1,4 +1,10 @@
-from app.services.ollama_service import query_ollama
+import asyncio
+from typing import AsyncIterator
+
+from app.config import get_settings
+from app.services.ollama_service import query_ollama, stream_ollama
+
+settings = get_settings()
 
 INFRA_CHAT_BASE_PROMPT = """You are OpsPilot AI, a DevOps infrastructure assistant.
 You help engineers with:
@@ -26,7 +32,14 @@ def _build_k8s_context() -> str:
         lines.append(f"Connected clusters: {len(clusters)}")
         lines.append(f"Current context: {current_ctx or 'none'}")
 
-        for cluster in clusters[:3]:  # Limit to 3 clusters to keep prompt small
+        # Only query the current context — scanning multiple unreachable clusters blocks the server
+        active = [c for c in clusters if c.is_current]
+        if not active and current_ctx:
+            active = [c for c in clusters if c.name == current_ctx]
+        if not active:
+            active = clusters[:1]
+
+        for cluster in active[:1]:
             lines.append(f"\nCluster: {cluster.name}")
             lines.append(f"  Server: {cluster.server}")
             try:
@@ -35,7 +48,7 @@ def _build_k8s_context() -> str:
                 lines.append(f"  Namespaces ({len(ns_names)}): {', '.join(ns_names[:15])}")
 
                 # Get pod summary for first few namespaces
-                for ns in ns_names[:3]:
+                for ns in ns_names[:2]:
                     pods = list_pods(cluster.name, ns)
                     if pods:
                         healthy = sum(1 for p in pods if p.is_healthy)
@@ -82,9 +95,42 @@ Given the incident details, generate a Root Cause Analysis (RCA) that includes:
 Be thorough but concise."""
 
 
-async def chat_with_ai(message: str) -> str:
+async def _build_chat_system_prompt(message: str, user_id: int | None) -> str:
+    """Assemble the infra-chat system prompt: live K8s context + per-user RAG."""
+    try:
+        system_prompt = await asyncio.wait_for(
+            asyncio.to_thread(_get_infra_chat_prompt),
+            timeout=settings.k8s_chat_context_timeout_seconds,
+        )
+    except asyncio.TimeoutError:
+        system_prompt = (
+            INFRA_CHAT_BASE_PROMPT
+            + "\n\n(Note: Live Kubernetes context timed out — cluster API may be unreachable.)"
+        )
+
+    if user_id is not None:
+        from app.services.vector_service import build_rag_context
+
+        rag = await asyncio.to_thread(build_rag_context, user_id, message)
+        if rag:
+            system_prompt += rag
+
+    return system_prompt
+
+
+async def chat_with_ai(message: str, user_id: int | None = None) -> str:
     """Process an infrastructure chat message through the AI."""
-    return await query_ollama(message, system_prompt=_get_infra_chat_prompt())
+    system_prompt = await _build_chat_system_prompt(message, user_id)
+    return await query_ollama(message, system_prompt=system_prompt)
+
+
+async def chat_with_ai_stream(
+    message: str, user_id: int | None = None
+) -> AsyncIterator[str]:
+    """Stream an infrastructure chat response token-by-token."""
+    system_prompt = await _build_chat_system_prompt(message, user_id)
+    async for chunk in stream_ollama(message, system_prompt=system_prompt):
+        yield chunk
 
 
 async def analyze_logs(raw_log: str) -> str:
@@ -93,7 +139,27 @@ async def analyze_logs(raw_log: str) -> str:
     return await query_ollama(prompt, system_prompt=LOG_ANALYSIS_SYSTEM_PROMPT)
 
 
-async def generate_incident_rca(title: str, description: str) -> str:
-    """Generate an AI-powered Root Cause Analysis for an incident."""
+async def generate_incident_rca(
+    title: str, description: str, user_id: int | None = None
+) -> str:
+    """Generate an AI-powered Root Cause Analysis for an incident.
+
+    If *user_id* is provided, injects relevant ChromaDB RAG context so the
+    model can ground its analysis in past chat/log history for that user.
+    """
+    system_prompt = INCIDENT_RCA_SYSTEM_PROMPT
+
+    if user_id is not None:
+        try:
+            from app.services.vector_service import build_rag_context
+
+            rag = await asyncio.to_thread(
+                build_rag_context, user_id, f"{title} {description}"
+            )
+            if rag:
+                system_prompt = system_prompt + rag
+        except Exception:
+            pass  # RAG failure is non-fatal — proceed without extra context
+
     prompt = f"Generate an RCA for this incident:\n\nTitle: {title}\nDescription: {description}"
-    return await query_ollama(prompt, system_prompt=INCIDENT_RCA_SYSTEM_PROMPT)
+    return await query_ollama(prompt, system_prompt=system_prompt)
