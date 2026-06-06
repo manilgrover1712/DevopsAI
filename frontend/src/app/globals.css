@@ -3,61 +3,83 @@
 @tailwind utilities;
 
 :root {
-  /* Primary (constant across themes) */
-  --primary-50: 239 246 255;
-  --primary-100: 219 234 254;
-  --primary-200: 191 219 254;
-  --primary-300: 147 197 253;
-  --primary-400: 96 165 250;
-  --primary-500: 59 130 246;
-  --primary-600: 37 99 235;
-  --primary-700: 29 78 216;
-  --primary-800: 30 64 175;
-  --primary-900: 30 58 138;
+  /* Primary — indigo/violet. Constant across themes. */
+  --primary-50: 238 242 255;
+  --primary-100: 224 231 255;
+  --primary-200: 199 210 254;
+  --primary-300: 165 180 252;
+  --primary-400: 129 140 248;
+  --primary-500: 99 102 241;
+  --primary-600: 79 70 229;
+  --primary-700: 67 56 202;
+  --primary-800: 55 48 163;
+  --primary-900: 49 46 129;
 
   /*
     Neutral scale used throughout the UI as `dark-*`.
-    Dark theme: low = light text, high = dark surfaces.
+    DARK THEME (default): rich near-black, fully neutral (R=G=B, no blue tint).
+    Low index = light text · high index = dark surfaces.
   */
-  --dark-50: 248 250 252;
-  --dark-100: 241 245 249;
-  --dark-200: 226 232 240;
-  --dark-300: 203 213 225;
-  --dark-400: 148 163 184;
-  --dark-500: 100 116 139;
-  --dark-600: 71 85 105;
-  --dark-700: 51 65 85;
-  --dark-800: 30 41 59;
-  --dark-900: 15 23 42;
-  --dark-950: 2 6 23;
+  --dark-50: 250 250 250;
+  --dark-100: 237 237 237;   /* primary text  #EDEDED */
+  --dark-200: 212 212 212;   /* secondary text */
+  --dark-300: 179 179 179;
+  --dark-400: 138 138 138;   /* muted text / subtitles */
+  --dark-500: 110 110 110;   /* placeholder */
+  --dark-600: 75 75 75;      /* subtle icons */
+  --dark-700: 42 42 42;      /* borders  #2A2A2A */
+  --dark-800: 26 26 26;      /* card surface  #1A1A1A */
+  --dark-900: 18 18 18;      /* input bg  #121212 */
+  --dark-950: 10 10 10;      /* page bg  #0A0A0A */
+
+  /* Accent tokens — DARK values (bright, ~400 shade). Flip in light theme below. */
+  --c-success: 52 211 153;
+  --c-warning: 251 191 36;
+  --c-danger: 248 113 113;
+  --c-info: 96 165 250;
+  --c-purple: 192 132 252;
+  --c-orange: 251 146 60;
+  --c-cyan: 34 211 238;
+  --c-teal: 45 212 191;
 }
 
 html.theme-light {
   /*
-    Light theme flips the neutral scale so existing `bg-dark-900` etc.
-    become light surfaces while `text-dark-200` becomes dark text.
+    LIGHT THEME: white cards on a light-gray page; readable muted text.
+    Inversion convention preserved (dark-50 = darkest text, dark-950 = page bg).
   */
-  --dark-50: 2 6 23;
-  --dark-100: 15 23 42;
-  --dark-200: 30 41 59;
-  --dark-300: 51 65 85;
-  --dark-400: 71 85 105;
-  --dark-500: 100 116 139;
-  --dark-600: 148 163 184;
-  --dark-700: 203 213 225;
-  --dark-800: 226 232 240;
-  --dark-900: 241 245 249;
-  --dark-950: 248 250 252;
+  --dark-50: 9 9 11;
+  --dark-100: 23 23 23;      /* primary text  #171717 */
+  --dark-200: 38 38 38;
+  --dark-300: 64 64 64;
+  --dark-400: 90 90 90;      /* muted text — ~6.4:1 on white */
+  --dark-500: 115 115 115;   /* placeholder */
+  --dark-600: 160 160 160;   /* subtle icons */
+  --dark-700: 229 229 229;   /* borders  #E5E5E5 */
+  --dark-800: 255 255 255;   /* card surface  #FFFFFF */
+  --dark-900: 245 245 245;   /* input bg  #F5F5F5 */
+  --dark-950: 250 250 250;   /* page bg  #FAFAFA */
+
+  /* Accent tokens — LIGHT values (darker, ~600 shade) so text reads on white. */
+  --c-success: 5 150 105;
+  --c-warning: 217 119 6;
+  --c-danger: 220 38 38;
+  --c-info: 37 99 235;
+  --c-purple: 147 51 234;
+  --c-orange: 234 88 12;
+  --c-cyan: 8 145 178;
+  --c-teal: 13 148 136;
 }
 
 @layer base {
+  html { background-color: rgb(var(--dark-950)); }
   body {
     @apply bg-dark-950 text-dark-100 antialiased;
     background: linear-gradient(160deg, rgb(var(--dark-900)) 0%, rgb(var(--dark-950)) 100%);
     min-height: 100vh;
   }
   ::selection { @apply bg-primary-500/30 text-dark-100; }
-  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { @apply bg-transparent; }
   ::-webkit-scrollbar-thumb { @apply bg-dark-700 rounded-full; }
   ::-webkit-scrollbar-thumb:hover { @apply bg-dark-600; }
@@ -67,37 +89,37 @@ html.theme-light {
   .btn-primary {
     @apply bg-gradient-to-r from-primary-600 to-primary-500 hover:from-primary-500 hover:to-primary-400
            text-white px-5 py-2.5 rounded-xl font-medium transition-all duration-200
-           shadow-lg shadow-primary-600/20 hover:shadow-primary-500/30
+           shadow-lg shadow-primary-600/25 hover:shadow-primary-500/40
            active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100;
   }
   .btn-secondary {
     @apply bg-dark-800/80 hover:bg-dark-700 text-dark-200 px-5 py-2.5 rounded-xl font-medium
-           transition-all duration-200 border border-dark-700/50 hover:border-dark-600
+           transition-all duration-200 border border-dark-700/60 hover:border-dark-600
            active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-danger {
-    @apply bg-red-500/10 hover:bg-red-500/20 text-red-400 px-5 py-2.5 rounded-xl font-medium
-           transition-all duration-200 border border-red-500/20;
+    @apply bg-danger/10 hover:bg-danger/20 text-danger px-5 py-2.5 rounded-xl font-medium
+           transition-all duration-200 border border-danger/20 hover:border-danger/30;
   }
   .card {
-    @apply bg-dark-800/60 backdrop-blur-sm border border-dark-700/50 rounded-2xl p-6
-           shadow-xl shadow-black/10;
+    @apply bg-dark-800/70 backdrop-blur-sm border border-dark-700/60 rounded-2xl p-6
+           shadow-lg shadow-black/30;
   }
   .card-hover {
-    @apply card hover:border-dark-600/50 hover:bg-dark-800/80 transition-all duration-200 cursor-pointer;
+    @apply card hover:border-dark-600/70 hover:bg-dark-800 transition-all duration-200 cursor-pointer;
   }
   .input {
-    @apply bg-dark-900/80 border border-dark-700/50 rounded-xl px-4 py-2.5 text-dark-100
+    @apply bg-dark-900/80 border border-dark-700/60 rounded-xl px-4 py-2.5 text-dark-100
            placeholder-dark-500 focus:outline-none focus:ring-2 focus:ring-primary-500/40
            focus:border-primary-500/40 w-full transition-all duration-200;
   }
   .badge { @apply text-xs font-medium px-2.5 py-1 rounded-full inline-flex items-center gap-1; }
-  .badge-green  { @apply bg-emerald-500/15 text-emerald-400 border border-emerald-500/20; }
-  .badge-red    { @apply bg-red-500/15 text-red-400 border border-red-500/20; }
-  .badge-yellow { @apply bg-amber-500/15 text-amber-400 border border-amber-500/20; }
-  .badge-blue   { @apply bg-blue-500/15 text-blue-400 border border-blue-500/20; }
-  .badge-orange { @apply bg-orange-500/15 text-orange-400 border border-orange-500/20; }
-  .badge-purple { @apply bg-purple-500/15 text-purple-400 border border-purple-500/20; }
+  .badge-green  { @apply bg-success/15 text-success border border-success/25; }
+  .badge-red    { @apply bg-danger/15 text-danger border border-danger/25; }
+  .badge-yellow { @apply bg-warning/15 text-warning border border-warning/25; }
+  .badge-blue   { @apply bg-info/15 text-info border border-info/25; }
+  .badge-orange { @apply bg-corange/15 text-corange border border-corange/25; }
+  .badge-purple { @apply bg-cpurple/15 text-cpurple border border-cpurple/25; }
   .badge-gray   { @apply bg-dark-600/30 text-dark-400 border border-dark-600/30; }
   .stat-card { @apply card flex items-center gap-4 py-4 px-5; }
   .stat-icon { @apply w-12 h-12 rounded-xl flex items-center justify-center; }
@@ -115,6 +137,7 @@ html.theme-light {
 
   .prose-chat {
     @apply text-sm text-dark-200 leading-relaxed;
+    overflow-wrap: anywhere;
   }
   .prose-chat h1, .prose-chat h2, .prose-chat h3, .prose-chat h4 {
     @apply text-dark-100 font-semibold mt-4 mb-1.5;
@@ -122,13 +145,14 @@ html.theme-light {
   .prose-chat p { @apply my-1.5; }
   .prose-chat strong { @apply text-dark-100 font-semibold; }
   .prose-chat code {
-    @apply text-primary-300 bg-dark-900/50 px-1.5 py-0.5 rounded text-xs;
+    @apply text-primary-500 bg-primary-500/10 px-1.5 py-0.5 rounded text-xs;
+    overflow-wrap: anywhere;
   }
   .prose-chat pre {
-    @apply bg-dark-950 border border-dark-700/50 rounded-xl p-4 my-3 overflow-x-auto;
+    @apply bg-dark-950 border border-dark-700/60 rounded-xl p-4 my-3 overflow-x-auto max-w-full;
   }
   .prose-chat pre code {
-    @apply bg-transparent px-0 py-0;
+    @apply bg-transparent px-0 py-0 text-dark-200;
   }
   .prose-chat ul, .prose-chat ol {
     @apply my-1.5 pl-5;
@@ -139,6 +163,6 @@ html.theme-light {
   .prose-chat ul { list-style-type: disc; }
   .prose-chat ol { list-style-type: decimal; }
   .prose-chat a {
-    @apply text-primary-400 underline;
+    @apply text-primary-500 underline;
   }
 }

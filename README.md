@@ -1,5 +1,7 @@
 # OpsPilot AI — DevOps Intelligence Platform
 
+[![CI](https://github.com/manilgrover/DevopsAI/actions/workflows/ci.yml/badge.svg)](https://github.com/manilgrover/DevopsAI/actions/workflows/ci.yml)
+
 AI-powered DevOps platform combining Infrastructure Chat, Log Analyzer, Incident Management, and AWS Cost Optimization.
 
 ## Tech Stack
@@ -59,9 +61,10 @@ npm run dev
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | /api/auth/register | Register user |
 | POST | /api/auth/login | Login |
 | GET | /api/auth/me | Current user |
+| GET | /api/users | List users (admin) |
+| POST | /api/users | Create user with role admin or viewer (admin) |
 | POST | /api/chat | Send chat message |
 | GET | /api/chat/history | Chat history |
 | POST | /api/logs/upload | Upload logs |
@@ -78,6 +81,7 @@ npm run dev
 Copy `.env.example` to `.env` and configure as needed.
 
 Notes:
+- **RBAC**: There is no public registration. Set `BOOTSTRAP_ADMIN_EMAIL` + `BOOTSTRAP_ADMIN_PASSWORD` so the first user is created as **admin** on empty databases; that user can create others under **Users** in the app. An existing account with that email is promoted to admin on startup.
 - Set `CREDENTIAL_ENCRYPTION_KEY` to enable encrypted-at-rest storage for AWS secret keys (required for saving AWS credentials).
 - `DB_SCHEMA_STRATEGY=create_all` is dev-friendly; in production, set `DB_SCHEMA_STRATEGY=none` and manage schema with Alembic.
 
@@ -87,11 +91,24 @@ Notes:
   - Fast reset (dev only, wipes data): `docker compose down -v && docker compose up --build`
   - Non-destructive upgrade: `docker compose exec backend alembic upgrade head`
 
+## Tests
+
+Backend unit tests (auth tokens, action tokens, credential encryption, chat tool routing):
+
+```bash
+cd backend
+pip install -r requirements.txt
+pytest
+```
+
+CI (`.github/workflows/ci.yml`) runs these plus the frontend `lint` + `build` on every push and PR.
+
 ## Smoke test
 
 Run a quick end-to-end check against a local stack:
 
 ```bash
+export SMOKE_ADMIN_PASSWORD='your-bootstrap-password'
 python scripts/smoke_api.py
 ```
 
@@ -99,7 +116,7 @@ python scripts/smoke_api.py
 
 - [x] JWT Authentication with RBAC
 - [x] Dashboard with system overview
-- [x] AI Infrastructure Chat (ChatGPT-like UI)
+- [x] AI Infrastructure Chat (ChatGPT-like UI, token-by-token streaming via SSE)
 - [x] Log Upload & AI Analysis
 - [x] Incident Management with AI-generated RCA
 

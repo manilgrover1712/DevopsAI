@@ -1,14 +1,45 @@
+import logging
 import yaml
 from pathlib import Path
 from typing import List, Optional
 from datetime import datetime, timezone
 from kubernetes import client, config
 from kubernetes.client.rest import ApiException
+from app.config import get_settings
+
+logger = logging.getLogger("opspilot.k8s")
 from app.schemas.kubernetes import (
-    K8sCluster, K8sNamespace, K8sPod, K8sContainerStatus, K8sPodLogs,
+    K8sCluster,
+    K8sNamespace,
+    K8sPod,
+    K8sContainerStatus,
+    K8sPodLogs,
+    K8sDeployment,
+    K8sService,
+    K8sStatefulSet,
+    K8sDaemonSet,
+    K8sIngress,
+    K8sNamespaceOverview,
+    K8sClusterDashboardItem,
+    K8sDashboardSummary,
 )
 
+settings = get_settings()
 KUBECONFIG_PATH = Path.home() / ".kube" / "config"
+
+
+def _client_configuration(cluster_name: Optional[str] = None) -> client.Configuration:
+    """Load kubeconfig with a bounded request timeout so unreachable clusters fail fast."""
+    configuration = client.Configuration()
+    configuration.timeout = settings.k8s_request_timeout_seconds
+    try:
+        if cluster_name:
+            config.load_kube_config(context=cluster_name, client_configuration=configuration)
+        else:
+            config.load_kube_config(client_configuration=configuration)
+    except Exception:
+        config.load_incluster_config(client_configuration=configuration)
+    return configuration
 
 
 def _humanize_age(dt: datetime) -> str:
@@ -25,6 +56,24 @@ def _humanize_age(dt: datetime) -> str:
         return f"{seconds // 3600}h"
     else:
         return f"{seconds // 86400}d"
+
+
+def friendly_cluster_name(cluster_ref: str) -> str:
+    """Derive a short display name from kubeconfig cluster ARN or name."""
+    if not cluster_ref:
+        return "unknown"
+    if "/cluster/" in cluster_ref:
+        return cluster_ref.rsplit("/cluster/", 1)[-1]
+    if cluster_ref.startswith("arn:"):
+        tail = cluster_ref.split("/")[-1]
+        return tail if tail else cluster_ref
+    return cluster_ref
+
+
+def short_server_url(server: str) -> str:
+    if not server:
+        return ""
+    return server.replace("https://", "").replace("http://", "")[:48]
 
 
 def detect_clusters() -> tuple[List[K8sCluster], Optional[str]]:
@@ -49,13 +98,17 @@ def detect_clusters() -> tuple[List[K8sCluster], Optional[str]]:
 
         for ctx in kubeconfig.get("contexts", []):
             ctx_name = ctx.get("name", "")
-            cluster_name = ctx.get("context", {}).get("cluster", "")
-            server = cluster_map.get(cluster_name, "")
-            clusters.append(K8sCluster(
-                name=ctx_name,
-                server=server,
-                is_current=(ctx_name == current_context),
-            ))
+            cluster_ref = ctx.get("context", {}).get("cluster", "")
+            server = cluster_map.get(cluster_ref, "")
+            display = friendly_cluster_name(cluster_ref) or friendly_cluster_name(ctx_name) or ctx_name
+            clusters.append(
+                K8sCluster(
+                    name=display,
+                    context=ctx_name,
+                    server=short_server_url(server),
+                    is_current=(ctx_name == current_context),
+                )
+            )
     except Exception:
         pass
 
@@ -64,26 +117,14 @@ def detect_clusters() -> tuple[List[K8sCluster], Optional[str]]:
 
 def _get_client(cluster_name: Optional[str] = None) -> client.CoreV1Api:
     """Get a Kubernetes API client for the given cluster context."""
-    try:
-        if cluster_name:
-            config.load_kube_config(context=cluster_name)
-        else:
-            config.load_kube_config()
-    except Exception:
-        config.load_incluster_config()
-    return client.CoreV1Api()
+    api_client = client.ApiClient(_client_configuration(cluster_name))
+    return client.CoreV1Api(api_client)
 
 
 def _get_apps_client(cluster_name: Optional[str] = None) -> client.AppsV1Api:
     """Get an AppsV1 client for the given cluster context."""
-    try:
-        if cluster_name:
-            config.load_kube_config(context=cluster_name)
-        else:
-            config.load_kube_config()
-    except Exception:
-        config.load_incluster_config()
-    return client.AppsV1Api()
+    api_client = client.ApiClient(_client_configuration(cluster_name))
+    return client.AppsV1Api(api_client)
 
 
 def list_namespaces(cluster_name: Optional[str] = None) -> List[K8sNamespace]:
@@ -99,6 +140,7 @@ def list_namespaces(cluster_name: Optional[str] = None) -> List[K8sNamespace]:
             for ns in ns_list.items
         ]
     except Exception as e:
+        logger.warning("k8s list call failed: %s", e)
         return []
 
 
@@ -203,7 +245,8 @@ def list_pods(cluster_name: Optional[str] = None, namespace: str = "default") ->
             ))
 
         return pods
-    except Exception:
+    except Exception as e:
+        logger.warning("k8s list call failed: %s", e)
         return []
 
 
@@ -266,6 +309,25 @@ def get_deployment_replicas(
         return None
 
 
+def deployment_exists(
+    cluster_name: Optional[str],
+    namespace: str,
+    deployment_name: str,
+) -> Optional[bool]:
+    """True if the deployment exists, False if confirmed missing (404),
+    None if existence can't be determined (cluster unreachable)."""
+    try:
+        api = _get_apps_client(cluster_name)
+        api.read_namespaced_deployment(name=deployment_name, namespace=namespace)
+        return True
+    except ApiException as e:
+        if e.status == 404:
+            return False
+        return None
+    except Exception:
+        return None
+
+
 def scale_deployment(
     cluster_name: Optional[str],
     namespace: str,
@@ -304,4 +366,221 @@ def restart_deployment(
         name=deployment_name,
         namespace=namespace,
         body=body,
+    )
+
+
+def _get_networking_client(cluster_name: Optional[str] = None):
+    api_client = client.ApiClient(_client_configuration(cluster_name))
+    return client.NetworkingV1Api(api_client)
+
+
+def list_deployments(cluster_name: Optional[str] = None, namespace: str = "default") -> List[K8sDeployment]:
+    try:
+        api = _get_apps_client(cluster_name)
+        items = api.list_namespaced_deployment(namespace=namespace).items
+        result = []
+        for dep in items:
+            ready = dep.status.ready_replicas or 0
+            replicas = dep.spec.replicas or 0
+            available = dep.status.available_replicas or 0
+            status = "Available" if ready == replicas and replicas > 0 else "Progressing"
+            if replicas == 0:
+                status = "ScaledToZero"
+            age = _humanize_age(dep.metadata.creation_timestamp) if dep.metadata.creation_timestamp else "?"
+            result.append(
+                K8sDeployment(
+                    name=dep.metadata.name,
+                    namespace=namespace,
+                    ready=f"{ready}/{replicas}",
+                    replicas=replicas,
+                    available=available,
+                    age=age,
+                    status=status,
+                )
+            )
+        return result
+    except Exception as e:
+        logger.warning("k8s list call failed: %s", e)
+        return []
+
+
+def list_services(cluster_name: Optional[str] = None, namespace: str = "default") -> List[K8sService]:
+    try:
+        v1 = _get_client(cluster_name)
+        items = v1.list_namespaced_service(namespace=namespace).items
+        result = []
+        for svc in items:
+            ports = ",".join(
+                f"{p.port}/{p.protocol}" for p in (svc.spec.ports or [])[:3]
+            ) or "—"
+            age = _humanize_age(svc.metadata.creation_timestamp) if svc.metadata.creation_timestamp else "?"
+            result.append(
+                K8sService(
+                    name=svc.metadata.name,
+                    namespace=namespace,
+                    type=svc.spec.type or "ClusterIP",
+                    cluster_ip=svc.spec.cluster_ip,
+                    ports=ports,
+                    age=age,
+                )
+            )
+        return result
+    except Exception as e:
+        logger.warning("k8s list call failed: %s", e)
+        return []
+
+
+def list_statefulsets(cluster_name: Optional[str] = None, namespace: str = "default") -> List[K8sStatefulSet]:
+    try:
+        api = _get_apps_client(cluster_name)
+        items = api.list_namespaced_stateful_set(namespace=namespace).items
+        result = []
+        for sts in items:
+            ready = sts.status.ready_replicas or 0
+            replicas = sts.spec.replicas or 0
+            status = "Ready" if ready == replicas and replicas > 0 else "NotReady"
+            age = _humanize_age(sts.metadata.creation_timestamp) if sts.metadata.creation_timestamp else "?"
+            result.append(
+                K8sStatefulSet(
+                    name=sts.metadata.name,
+                    namespace=namespace,
+                    ready=f"{ready}/{replicas}",
+                    replicas=replicas,
+                    age=age,
+                    status=status,
+                )
+            )
+        return result
+    except Exception as e:
+        logger.warning("k8s list call failed: %s", e)
+        return []
+
+
+def list_daemonsets(cluster_name: Optional[str] = None, namespace: str = "default") -> List[K8sDaemonSet]:
+    try:
+        api = _get_apps_client(cluster_name)
+        items = api.list_namespaced_daemon_set(namespace=namespace).items
+        result = []
+        for ds in items:
+            ready = ds.status.number_ready or 0
+            desired = ds.status.desired_number_scheduled or 0
+            status = "Ready" if ready == desired and desired > 0 else "NotReady"
+            age = _humanize_age(ds.metadata.creation_timestamp) if ds.metadata.creation_timestamp else "?"
+            result.append(
+                K8sDaemonSet(
+                    name=ds.metadata.name,
+                    namespace=namespace,
+                    ready=f"{ready}/{desired}",
+                    desired=desired,
+                    age=age,
+                    status=status,
+                )
+            )
+        return result
+    except Exception as e:
+        logger.warning("k8s list call failed: %s", e)
+        return []
+
+
+def list_ingresses(cluster_name: Optional[str] = None, namespace: str = "default") -> List[K8sIngress]:
+    try:
+        net = _get_networking_client(cluster_name)
+        items = net.list_namespaced_ingress(namespace=namespace).items
+        result = []
+        for ing in items:
+            hosts = []
+            for rule in ing.spec.rules or []:
+                if rule.host:
+                    hosts.append(rule.host)
+            if hosts:
+                hosts_str = ", ".join(hosts[:3])
+            elif ing.status and ing.status.load_balancer and ing.status.load_balancer.ingress:
+                lb = ing.status.load_balancer.ingress[0]
+                hosts_str = lb.hostname or lb.ip or "—"
+            else:
+                hosts_str = "—"
+            age = _humanize_age(ing.metadata.creation_timestamp) if ing.metadata.creation_timestamp else "?"
+            result.append(
+                K8sIngress(
+                    name=ing.metadata.name,
+                    namespace=namespace,
+                    hosts=str(hosts_str)[:80],
+                    age=age,
+                    status="Active",
+                )
+            )
+        return result
+    except Exception as e:
+        logger.warning("k8s list call failed: %s", e)
+        return []
+
+
+def get_namespace_overview(
+    cluster_context: Optional[str],
+    namespace: str = "default",
+) -> K8sNamespaceOverview:
+    clusters, _ = detect_clusters()
+    display = cluster_context or "current"
+    for c in clusters:
+        if c.context == cluster_context or c.name == cluster_context:
+            display = c.name
+            break
+
+    pods = list_pods(cluster_context, namespace)
+    healthy = sum(1 for p in pods if p.is_healthy)
+    return K8sNamespaceOverview(
+        cluster=cluster_context or "current",
+        cluster_display_name=display,
+        namespace=namespace,
+        pods_total=len(pods),
+        pods_healthy=healthy,
+        pods_unhealthy=len(pods) - healthy,
+        deployments=len(list_deployments(cluster_context, namespace)),
+        services=len(list_services(cluster_context, namespace)),
+        statefulsets=len(list_statefulsets(cluster_context, namespace)),
+        daemonsets=len(list_daemonsets(cluster_context, namespace)),
+        ingresses=len(list_ingresses(cluster_context, namespace)),
+    )
+
+
+def get_k8s_dashboard_summary() -> K8sDashboardSummary:
+    """Fast cluster summary for home dashboard — avoids scanning all pods cluster-wide."""
+    clusters, _ = detect_clusters()
+    items: List[K8sClusterDashboardItem] = []
+    total_pods = 0
+    total_unhealthy = 0
+
+    for cluster in clusters:
+        item = K8sClusterDashboardItem(
+            name=cluster.name,
+            context=cluster.context,
+            is_current=cluster.is_current,
+            connected=True,
+        )
+        # Only probe the current cluster to keep the dashboard API responsive
+        if cluster.is_current:
+            try:
+                namespaces = list_namespaces(cluster.context)
+                item.namespaces = len(namespaces)
+                ns = "default"
+                if namespaces and not any(n.name == "default" for n in namespaces):
+                    ns = namespaces[0].name
+                pods = list_pods(cluster.context, ns)
+                item.pods_total = len(pods)
+                item.pods_unhealthy = sum(1 for p in pods if not p.is_healthy)
+                item.deployments = len(list_deployments(cluster.context, ns))
+                item.services = len(list_services(cluster.context, ns))
+            except Exception as e:
+                item.connected = False
+                item.error = str(e)[:120]
+
+        total_pods += item.pods_total
+        total_unhealthy += item.pods_unhealthy
+        items.append(item)
+
+    return K8sDashboardSummary(
+        clusters=items,
+        total_clusters=len(items),
+        total_pods=total_pods,
+        total_unhealthy_pods=total_unhealthy,
     )

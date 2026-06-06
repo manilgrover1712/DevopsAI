@@ -48,7 +48,7 @@ async def send_message(
             raise HTTPException(status_code=403, detail="Kubernetes write actions are disabled (ENABLE_K8S_WRITE_ACTIONS=false)")
 
         try:
-            tool_output = execute_action(action)
+            tool_output = await execute_action(action, actor_id=current_user.id)
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
         ai_response = tool_output
@@ -60,7 +60,7 @@ async def send_message(
             proposed_plan = {"action_token": token, "action": action, "plan_md": plan_md}
             ai_response = plan_md
         else:
-            ai_response = await chat_with_ai(request.message)
+            ai_response = await chat_with_ai(request.message, user_id=current_user.id, db=db)
 
     # Save to history
     chat_msg = ChatMessage(

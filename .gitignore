@@ -9,6 +9,11 @@ venv/
 node_modules/
 .next/
 out/
+*.tsbuildinfo
+
+# Python tooling
+.pytest_cache/
+.venv-test/
 
 # Environment
 .env

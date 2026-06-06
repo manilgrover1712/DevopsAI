@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import defaultTheme from "tailwindcss/defaultTheme";
 
 const config: Config = {
   darkMode: ["class"],
@@ -9,7 +10,19 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ["var(--font-inter)", ...defaultTheme.fontFamily.sans],
+      },
       colors: {
+        /* Semantic + categorical accent tokens — flip shade per theme (see globals.css) */
+        success: "rgb(var(--c-success) / <alpha-value>)",
+        warning: "rgb(var(--c-warning) / <alpha-value>)",
+        danger: "rgb(var(--c-danger) / <alpha-value>)",
+        info: "rgb(var(--c-info) / <alpha-value>)",
+        cpurple: "rgb(var(--c-purple) / <alpha-value>)",
+        corange: "rgb(var(--c-orange) / <alpha-value>)",
+        ccyan: "rgb(var(--c-cyan) / <alpha-value>)",
+        cteal: "rgb(var(--c-teal) / <alpha-value>)",
         primary: {
           50: "rgb(var(--primary-50) / <alpha-value>)",
           100: "rgb(var(--primary-100) / <alpha-value>)",

@@ -85,7 +85,11 @@ export const incidentsApi = {
   },
   get: (id: number) => api.get(`/incidents/${id}`),
   update: (id: number, data: Record<string, unknown>) => api.patch(`/incidents/${id}`, data),
+  remove: (id: number) => api.delete(`/incidents/${id}`),
   generateRca: (id: number) => api.post(`/incidents/${id}/rca`),
+  listComments: (id: number) => api.get(`/incidents/${id}/comments`),
+  addComment: (id: number, data: { content: string }) => api.post(`/incidents/${id}/comments`, data),
+  getMetrics: () => api.get("/incidents/metrics"),
 };
 
 // Dashboard
@@ -146,6 +150,15 @@ export const awsApi = {
   testProfile: (profileName: string) => api.post(`/aws/test-profile/${profileName}`),
   verifyCredential: (id: number) => api.patch(`/aws/credentials/${id}/verify`),
   deleteCredential: (id: number) => api.delete(`/aws/credentials/${id}`),
+};
+
+// Per-user AI model configuration
+export const aiConfigApi = {
+  get: () => api.get("/ai-config"),
+  save: (data: { provider: string; model_name: string; base_url?: string; api_key?: string }) =>
+    api.put("/ai-config", data),
+  remove: () => api.delete("/ai-config"),
+  test: () => api.post("/ai-config/test"),
 };
 
 export default api;

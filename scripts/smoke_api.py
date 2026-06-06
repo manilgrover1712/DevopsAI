@@ -81,20 +81,11 @@ def main() -> None:
     health = _json(status, body) or {}
     _ok(f"Health: {health.get('status')} (db={health.get('checks', {}).get('db', {}).get('ok')})")
 
-    # Register/login cycle (unique user per run)
-    ts = int(time.time())
-    email = f"smoke_{ts}@example.com"
-    username = f"smoke_{ts}"
-    password = "smoke-password"
-
-    status, body = _req(
-        "POST",
-        "/api/auth/register",
-        json_body={"email": email, "username": username, "password": password},
-    )
-    if status not in (200, 201):
-        _fail(f"Register failed: {status} {_json(status, body)}")
-    _ok("Register")
+    # Login (RBAC: no public register — use bootstrap admin or an admin-created account)
+    email = (os.environ.get("SMOKE_ADMIN_EMAIL") or "").strip()
+    password = os.environ.get("SMOKE_ADMIN_PASSWORD") or ""
+    if not email or not password:
+        _fail("Set SMOKE_ADMIN_EMAIL and SMOKE_ADMIN_PASSWORD in the environment to run smoke tests")
 
     status, body = _req("POST", "/api/auth/login", json_body={"email": email, "password": password})
     if status != 200:

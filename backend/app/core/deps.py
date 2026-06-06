@@ -42,3 +42,27 @@ def require_role(*roles: UserRole):
             )
         return current_user
     return role_checker
+
+
+# Valid feature keys — must stay in sync with the frontend FEATURES constant.
+VALID_FEATURES = {"chat", "logs", "incidents", "kubernetes", "aws", "cost"}
+
+
+def require_feature(feature: str):
+    """Dependency that gates a route to users who have the given feature permission.
+
+    Admin users bypass the check (they always have all features).
+    Viewer users need the feature key in their ``permissions`` JSON list.
+    """
+    async def feature_checker(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.role == UserRole.ADMIN:
+            return current_user
+        perms: list = current_user.permissions or []
+        if feature not in perms:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access to '{feature}' is not enabled for your account. "
+                       "Ask an administrator to grant you this feature.",
+            )
+        return current_user
+    return feature_checker

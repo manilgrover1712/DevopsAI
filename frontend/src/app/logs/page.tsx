@@ -1,29 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { logsApi } from "@/lib/api";
-import { useAuthStore } from "@/stores/auth";
-import Sidebar from "@/components/Sidebar";
+import { logsApi, LogEntry } from "@/lib/api";
+import { useRequireFeature } from "@/hooks/useRequireFeature";
+import { PageLayout } from "@/components/PageLayout";
+import { LoadingSpinner } from "@/components/LoadingSkeleton";
+import { EmptyState } from "@/components/EmptyState";
 import ReactMarkdown from "react-markdown";
 import { Upload, Search, FileText, Sparkles, Loader2 } from "lucide-react";
 import toast from "react-hot-toast";
 
 export default function LogsPage() {
-  const router = useRouter();
-  const { fetchUser, user } = useAuthStore();
+  const user = useRequireFeature("logs");
   const queryClient = useQueryClient();
   const [logText, setLogText] = useState("");
-  const [selectedLog, setSelectedLog] = useState<any>(null);
+  const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
   const [limit, setLimit] = useState(50);
 
-  useEffect(() => {
-    if (!localStorage.getItem("token")) { router.push("/login"); return; }
-    fetchUser();
-  }, [fetchUser, router]);
-
-  const { data: logs, isLoading } = useQuery({
+  const { data: logs, isLoading } = useQuery<LogEntry[]>({
     queryKey: ["logs", limit],
     queryFn: () => logsApi.list({ limit }).then((r) => r.data),
     enabled: !!user,
@@ -49,9 +45,7 @@ export default function LogsPage() {
   };
 
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="ml-64 flex-1 p-8 min-h-screen">
+    <PageLayout>
         <div className="page-header">
           <h1 className="page-title">Log Analyzer</h1>
           <p className="page-subtitle">Upload and analyze logs with AI-powered insights</p>
@@ -76,11 +70,11 @@ export default function LogsPage() {
 
             <div className="card">
               <h2 className="section-title mb-4"><Search className="w-5 h-5 text-primary-400" /> Log Entries</h2>
-              {isLoading ? <div className="text-center py-8 text-dark-400 text-sm">Loading...</div>
-              : !logs?.length ? <div className="empty-state !py-8"><FileText className="empty-icon !w-10 !h-10" /><p className="empty-text">No logs uploaded yet</p></div>
+              {isLoading ? <LoadingSpinner label="Loading logs…" />
+              : !logs?.length ? <EmptyState icon={FileText} title="No logs uploaded yet" description="Paste logs above or upload a file to get AI analysis." />
               : (
                 <div className="space-y-1.5 max-h-[400px] overflow-y-auto pr-1">
-                  {logs.map((log: any) => (
+                  {logs.map((log) => (
                     <div key={log.id} onClick={() => setSelectedLog(log)}
                       className={`p-3 rounded-xl cursor-pointer transition-all duration-150 ${
                         selectedLog?.id === log.id ? "bg-primary-600/10 border border-primary-500/30 shadow-sm" : "bg-dark-900/50 hover:bg-dark-900/80 border border-transparent"
@@ -109,7 +103,7 @@ export default function LogsPage() {
           </div>
 
           <div className="card lg:sticky lg:top-8 self-start">
-            <h2 className="section-title mb-4"><Sparkles className="w-5 h-5 text-amber-400" /> AI Analysis</h2>
+            <h2 className="section-title mb-4"><Sparkles className="w-5 h-5 text-warning" /> AI Analysis</h2>
             {selectedLog ? (
               <div>
                 <div className="bg-dark-950/50 border border-dark-700/30 rounded-xl p-4 mb-5 max-h-44 overflow-y-auto">
@@ -133,7 +127,6 @@ export default function LogsPage() {
             )}
           </div>
         </div>
-      </main>
-    </div>
+    </PageLayout>
   );
 }

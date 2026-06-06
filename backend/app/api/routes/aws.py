@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import List
 from app.db.session import get_db
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.models.aws_credential import AwsCredential
 from app.schemas.aws import (
     AwsCredentialCreate,
@@ -12,7 +12,7 @@ from app.schemas.aws import (
     AwsTestConnectionResponse,
     AwsProfilesResponse,
 )
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, require_role, require_feature
 from app.core.crypto import encrypt_secret, decrypt_secret
 from app.services.aws_service import detect_aws_profiles, test_aws_connection, test_profile_connection
 
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/aws", tags=["AWS"])
 @router.get("/profiles", response_model=AwsProfilesResponse)
 async def get_aws_profiles(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_feature("aws")),
 ):
     """Get auto-detected AWS profiles and saved credentials."""
     detected = detect_aws_profiles()
@@ -44,7 +44,7 @@ async def get_aws_profiles(
 async def save_aws_credentials(
     cred_data: AwsCredentialCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
 ):
     """Save AWS credentials manually."""
     try:
@@ -71,12 +71,14 @@ async def save_aws_credentials(
 @router.post("/test-connection", response_model=AwsTestConnectionResponse)
 async def test_connection(
     request: AwsTestConnectionRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_feature("aws")),
 ):
-    """Test AWS credentials or a detected profile."""
-    if request.profile_name and not request.aws_access_key_id:
-        result = test_profile_connection(request.profile_name)
+    """Test a detected profile by name, or manual access keys (admin only for keys)."""
+    if request.profile_name and request.profile_name.strip():
+        result = test_profile_connection(request.profile_name.strip())
     else:
+        if current_user.role != UserRole.ADMIN:
+            raise HTTPException(status_code=403, detail="Testing manual access keys requires admin role")
         result = test_aws_connection(
             aws_access_key_id=request.aws_access_key_id,
             aws_secret_access_key=request.aws_secret_access_key,
@@ -89,7 +91,7 @@ async def test_connection(
 @router.post("/test-profile/{profile_name}", response_model=AwsTestConnectionResponse)
 async def test_detected_profile(
     profile_name: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_feature("aws")),
 ):
     """Test a detected AWS profile by name."""
     return test_profile_connection(profile_name)
@@ -99,7 +101,7 @@ async def test_detected_profile(
 async def verify_and_update_credential(
     cred_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
 ):
     """Test saved credentials and mark as verified/unverified."""
     result = await db.execute(
@@ -134,7 +136,7 @@ async def verify_and_update_credential(
 async def delete_credential(
     cred_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
 ):
     """Delete a saved AWS credential."""
     result = await db.execute(
