@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { incidentsApi } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
-import Sidebar from "@/components/Sidebar";
+import { PageLayout } from "@/components/PageLayout";
 import {
   Plus, AlertTriangle, Sparkles, X, Loader2, Search,
   Clock, CheckCircle2, Trash2, RefreshCw,
@@ -314,12 +314,12 @@ function IncidentDetail({
               />
             ) : (
               <h2
-                className="text-sm font-semibold text-dark-100 leading-snug cursor-text hover:text-white transition-colors group flex items-center gap-1.5"
+                className="text-sm font-semibold text-dark-100 leading-snug cursor-text hover:text-white transition-colors group flex items-start gap-1.5 min-w-0"
                 onClick={handleTitleEdit}
                 title="Click to edit title"
               >
-                {incident.title}
-                <Pencil className="w-3 h-3 text-dark-600 opacity-0 group-hover:opacity-100 flex-shrink-0" />
+                <span className="break-words min-w-0">{incident.title}</span>
+                <Pencil className="w-3 h-3 text-dark-600 opacity-0 group-hover:opacity-100 flex-shrink-0 mt-0.5" />
               </h2>
             )}
           </div>
@@ -400,8 +400,8 @@ function IncidentDetail({
                 </div>
               </div>
             ) : desc ? (
-              <div className="bg-dark-900/40 border border-dark-700/40 rounded-xl p-4 max-h-48 overflow-y-auto">
-                <pre className="text-xs text-dark-200 whitespace-pre-wrap font-sans leading-relaxed">{desc}</pre>
+              <div className="bg-dark-900/40 border border-dark-700/40 rounded-xl p-4 max-h-48 overflow-y-auto overflow-x-hidden">
+                <pre className="text-xs text-dark-200 whitespace-pre-wrap break-words font-sans leading-relaxed">{desc}</pre>
               </div>
             ) : (
               <button
@@ -431,7 +431,7 @@ function IncidentDetail({
               )}
             </div>
             {incident.ai_summary ? (
-              <div className="font-mono text-xs bg-dark-950/60 rounded-xl p-4 overflow-y-auto max-h-64 border border-dark-700/40 leading-relaxed text-dark-200 whitespace-pre-wrap">
+              <div className="font-mono text-xs bg-dark-950/60 rounded-xl p-4 overflow-y-auto overflow-x-hidden max-h-64 border border-dark-700/40 leading-relaxed text-dark-200 whitespace-pre-wrap break-words">
                 {incident.ai_summary}
               </div>
             ) : (
@@ -767,9 +767,7 @@ export default function IncidentsPage() {
   ];
 
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="ml-64 flex-1 p-8 min-h-screen">
+    <PageLayout>
 
         {/* Header */}
         <div className="page-header flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -951,11 +949,11 @@ export default function IncidentsPage() {
 
                   {/* Content */}
                   <div className="flex-1 min-w-0 pl-2">
-                    <p className="font-medium text-dark-100 text-sm leading-snug mb-1">
+                    <p className="font-medium text-dark-100 text-sm leading-snug mb-1 break-words">
                       {inc.title}
                     </p>
                     {inc.description && (
-                      <p className="text-xs text-dark-400 truncate">{inc.description}</p>
+                      <p className="text-xs text-dark-400 line-clamp-2 break-words">{inc.description}</p>
                     )}
                     <div className="flex items-center gap-3 mt-2 flex-wrap">
                       <span className="text-[11px] text-dark-500 flex items-center gap-1">
@@ -1009,7 +1007,6 @@ export default function IncidentsPage() {
             onCreated={() => setShowCreate(false)}
           />
         )}
-      </main>
-    </div>
+    </PageLayout>
   );
 }
