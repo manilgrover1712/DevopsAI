@@ -79,6 +79,58 @@ def propose_action(message: str) -> Optional[ProposedAction]:
             params={},
         )
 
+    # Create incident — e.g. "create incident database connection timeout"
+    m = re.search(
+        r"\b(?:create|open|file|report)\s+(?:an?\s+)?incident\s+(?:for\s+)?['\"]?(.+?)['\"]?\s*$",
+        msg,
+        re.IGNORECASE,
+    )
+    if m:
+        title = m.group(1).strip()
+        return ProposedAction(
+            type="incident_create",
+            title="Create Incident",
+            description=f"Create a new incident: \"{title}\".",
+            params={"incident_title": title},
+        )
+
+    # List incidents — e.g. "list open incidents", "show critical incidents"
+    m = re.search(
+        r"\b(?:list|show|display)\s+(?:(open|critical|high|medium|low|all)\s+)?incidents\b",
+        msg,
+        re.IGNORECASE,
+    )
+    if m:
+        filter_val = (m.group(1) or "all").lower()
+        # Determine if filter is a severity or a status
+        severities = {"critical", "high", "medium", "low"}
+        params: Dict[str, Any] = {}
+        if filter_val in severities:
+            params["severity"] = filter_val
+        elif filter_val == "open":
+            params["status"] = "open"
+        return ProposedAction(
+            type="incident_list",
+            title="List Incidents",
+            description=f"List {filter_val} incidents.",
+            params=params,
+        )
+
+    # Resolve incident — e.g. "resolve incident database timeout"
+    m = re.search(
+        r"\b(?:resolve|close|fix)\s+incident\s+['\"]?(.+?)['\"]?\s*$",
+        msg,
+        re.IGNORECASE,
+    )
+    if m:
+        title = m.group(1).strip()
+        return ProposedAction(
+            type="incident_resolve",
+            title="Resolve Incident",
+            description=f"Resolve incident matching \"{title}\".",
+            params={"incident_title": title},
+        )
+
     return None
 
 

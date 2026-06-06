@@ -9,6 +9,9 @@ ActionType = Literal[
     "k8s_restart_deployment",
     "k8s_get_pod_logs",
     "k8s_list_unhealthy_pods",
+    "incident_create",
+    "incident_list",
+    "incident_resolve",
 ]
 
 
