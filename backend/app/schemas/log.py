@@ -26,3 +26,12 @@ class LogResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class LogStatsResponse(BaseModel):
+    total: int
+    analyzed: int
+    errors_and_criticals: int
+    this_week: int
+    by_severity: dict[str, int]
+    by_source: dict[str, int]

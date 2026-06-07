@@ -1,12 +1,13 @@
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from typing import List
 from app.db.session import get_db
 from app.models.user import User
 from app.models.log import LogEntry
 from app.models.log import LogSeverity, LogSource
-from app.schemas.log import LogUpload, LogResponse, LogAnalyzeRequest
+from app.schemas.log import LogUpload, LogResponse, LogAnalyzeRequest, LogStatsResponse
 from app.core.deps import get_current_user
 from app.services.ai_service import analyze_logs
 
@@ -78,6 +79,75 @@ async def analyze_log(
     await db.refresh(log_entry)
 
     return log_entry
+
+
+@router.get("/stats", response_model=LogStatsResponse)
+async def get_log_stats(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    uid = current_user.id
+
+    # total
+    total = await db.scalar(
+        select(func.count()).select_from(LogEntry).where(LogEntry.user_id == uid)
+    )
+
+    # analyzed (ai_analysis IS NOT NULL)
+    analyzed = await db.scalar(
+        select(func.count()).select_from(LogEntry).where(
+            LogEntry.user_id == uid,
+            LogEntry.ai_analysis.isnot(None),
+        )
+    )
+
+    # errors and criticals
+    errors_and_criticals = await db.scalar(
+        select(func.count()).select_from(LogEntry).where(
+            LogEntry.user_id == uid,
+            LogEntry.severity.in_([LogSeverity.ERROR, LogSeverity.CRITICAL]),
+        )
+    )
+
+    # this week (last 7 days)
+    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+    this_week = await db.scalar(
+        select(func.count()).select_from(LogEntry).where(
+            LogEntry.user_id == uid,
+            LogEntry.created_at >= week_ago,
+        )
+    )
+
+    # by_severity — group by, fill zeros for all levels
+    sev_result = await db.execute(
+        select(LogEntry.severity, func.count(LogEntry.id))
+        .where(LogEntry.user_id == uid)
+        .group_by(LogEntry.severity)
+    )
+    by_severity: dict[str, int] = {s.value: 0 for s in LogSeverity}
+    for sev, cnt in sev_result.all():
+        key = sev.value if isinstance(sev, LogSeverity) else str(sev)
+        by_severity[key] = cnt
+
+    # by_source — group by, fill zeros for all sources
+    src_result = await db.execute(
+        select(LogEntry.source, func.count(LogEntry.id))
+        .where(LogEntry.user_id == uid)
+        .group_by(LogEntry.source)
+    )
+    by_source: dict[str, int] = {s.value: 0 for s in LogSource}
+    for src, cnt in src_result.all():
+        key = src.value if isinstance(src, LogSource) else str(src)
+        by_source[key] = cnt
+
+    return LogStatsResponse(
+        total=total or 0,
+        analyzed=analyzed or 0,
+        errors_and_criticals=errors_and_criticals or 0,
+        this_week=this_week or 0,
+        by_severity=by_severity,
+        by_source=by_source,
+    )
 
 
 @router.get("", response_model=List[LogResponse])
