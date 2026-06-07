@@ -14,6 +14,15 @@ export interface LogEntry {
   created_at: string;
 }
 
+export interface LogStatsResponse {
+  total: number;
+  analyzed: number;
+  errors_and_criticals: number;
+  this_week: number;
+  by_severity: Record<string, number>;
+  by_source: Record<string, number>;
+}
+
 export interface AwsSavedCredential {
   id: number;
   profile_name: string;
@@ -162,6 +171,7 @@ export const logsApi = {
     const q = qs.toString();
     return api.get(`/logs${q ? `?${q}` : ""}`);
   },
+  stats: () => api.get("/logs/stats"),
 };
 
 // Incidents
