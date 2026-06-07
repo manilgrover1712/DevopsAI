@@ -5,23 +5,75 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { chatApi, ProposedActionFrame } from "@/lib/api";
 import { useRequireFeature } from "@/hooks/useRequireFeature";
 import { PageLayout } from "@/components/PageLayout";
-import ReactMarkdown from "react-markdown";
-import { Send, Bot, User, Sparkles, ShieldCheck, X } from "lucide-react";
+import { ChatMessage } from "@/components/chat/ChatMessage";
+import { ChatInput } from "@/components/chat/ChatInput";
+import { ActionConfirmCard } from "@/components/chat/ActionConfirmCard";
+import { ConversationPanel } from "@/components/chat/ConversationPanel";
+import { useChatSessionStore } from "@/stores/ui";
+import { Bot, Sparkles, SquarePen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import toast from "react-hot-toast";
 
-interface Message { id?: number; role: "user" | "assistant"; content: string }
-interface PendingAction { action_token: string; plan_md: string }
-interface ChatHistoryItem { id: number; message: string; response: string | null }
+interface Message {
+  id?: number;
+  role: "user" | "assistant";
+  content: string;
+  timestamp?: string;
+}
+
+interface PendingAction {
+  action_token: string;
+  plan_md: string;
+  action_type?: string;
+}
+
+interface ChatHistoryItem {
+  id: number;
+  message: string;
+  response: string | null;
+}
+
+// Bug fix 2: substring-match backend action_type values like "k8s_scale_deployment"
+function normalizeActionType(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  if (lower.includes("scale")) return "scale";
+  if (lower.includes("restart")) return "restart";
+  if (lower.includes("log")) return "logs";
+  if (lower.includes("list") || lower.includes("get")) return "list";
+  if (lower.includes("delete") || lower.includes("remove")) return "delete";
+  if (lower.includes("apply") || lower.includes("create")) return "apply";
+  return raw;
+}
+
+const SUGGESTIONS = [
+  "Show me unhealthy pods in production",
+  "Why is checkout-service failing?",
+  "Scale auth-service to 5 replicas",
+  "Generate ingress YAML for my service",
+];
 
 export default function ChatPage() {
   const user = useRequireFeature("chat");
   const queryClient = useQueryClient();
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [streaming, setStreaming] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [isPanelOpen, setIsPanelOpen] = useState(true);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  // Bug fix 1: track whether the user has manually started a new chat,
+  // so the history useEffect doesn't repopulate an empty session.
+  const historyLoadedRef = useRef(false);
+
+  const { sessions, currentSessionId, addSession, updateSession, setCurrentSession } =
+    useChatSessionStore();
+
+  useEffect(() => {
+    useChatSessionStore.getState().loadFromStorage();
+  }, []);
 
   const { data: history } = useQuery<ChatHistoryItem[]>({
     queryKey: ["chatHistory"],
@@ -29,8 +81,10 @@ export default function ChatPage() {
     enabled: !!user,
   });
 
+  // Only load history on the initial mount, not after every refetch.
   useEffect(() => {
-    if (history) {
+    if (history && !historyLoadedRef.current) {
+      historyLoadedRef.current = true;
       const msgs: Message[] = [];
       history.forEach((h) => {
         msgs.push({ id: h.id, role: "user", content: h.message });
@@ -40,27 +94,48 @@ export default function ChatPage() {
     }
   }, [history]);
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
 
   const handleSend = async () => {
     if (!input.trim() || sending) return;
     const userMsg = input.trim();
+    const now = new Date().toISOString();
     setInput("");
-    setMessages((prev) => [...prev, { role: "user", content: userMsg }]);
+    setMessages((prev) => [...prev, { role: "user", content: userMsg, timestamp: now }]);
     setSending(true);
     setStreaming(true);
 
-    // Placeholder assistant message we mutate as tokens arrive.
+    // Session management — Bug fix 3: read from store state directly to avoid stale snapshot
+    const storeState = useChatSessionStore.getState();
+    if (!storeState.currentSessionId) {
+      addSession({
+        id: crypto.randomUUID(),
+        firstMessage: userMsg.slice(0, 80),
+        timestamp: now,
+        messageCount: 1,
+      });
+    } else {
+      const current = storeState.sessions.find((s) => s.id === storeState.currentSessionId);
+      updateSession(storeState.currentSessionId, {
+        messageCount: (current?.messageCount ?? 0) + 1,
+      });
+    }
+
     let assistantStarted = false;
     const appendToken = (content: string) => {
       setStreaming(false);
       setMessages((prev) => {
         if (!assistantStarted) {
           assistantStarted = true;
-          return [...prev, { role: "assistant", content }];
+          return [...prev, { role: "assistant", content, timestamp: new Date().toISOString() }];
         }
         const next = [...prev];
-        next[next.length - 1] = { role: "assistant", content: next[next.length - 1].content + content };
+        next[next.length - 1] = {
+          ...next[next.length - 1],
+          content: next[next.length - 1].content + content,
+        };
         return next;
       });
     };
@@ -70,13 +145,27 @@ export default function ChatPage() {
         onToken: appendToken,
         onAction: (frame: ProposedActionFrame) => {
           setStreaming(false);
-          setMessages((prev) => [...prev, { role: "assistant", content: frame.plan_md }]);
-          setPendingAction({ action_token: frame.action_token, plan_md: frame.plan_md });
+          setMessages((prev) => [
+            ...prev,
+            { role: "assistant", content: frame.plan_md, timestamp: new Date().toISOString() },
+          ]);
+          setPendingAction({
+            action_token: frame.action_token,
+            plan_md: frame.plan_md,
+            action_type: normalizeActionType(frame.action_type),
+          });
         },
         onError: (detail) => {
           toast.error(detail || "Failed to get AI response");
           if (!assistantStarted) {
-            setMessages((prev) => [...prev, { role: "assistant", content: "Sorry, I encountered an error. Please try again." }]);
+            setMessages((prev) => [
+              ...prev,
+              {
+                role: "assistant",
+                content: "Sorry, I encountered an error. Please try again.",
+                timestamp: new Date().toISOString(),
+              },
+            ]);
           }
         },
         onDone: () => {
@@ -86,7 +175,14 @@ export default function ChatPage() {
     } catch {
       toast.error("Failed to get AI response");
       if (!assistantStarted) {
-        setMessages((prev) => [...prev, { role: "assistant", content: "Sorry, I encountered an error. Please try again." }]);
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            content: "Sorry, I encountered an error. Please try again.",
+            timestamp: new Date().toISOString(),
+          },
+        ]);
       }
     } finally {
       setSending(false);
@@ -98,8 +194,15 @@ export default function ChatPage() {
     if (!pendingAction?.action_token || sending) return;
     setSending(true);
     try {
-      const { data } = await chatApi.send({ message: "[confirm]", confirm_action: true, action_token: pendingAction.action_token });
-      setMessages((prev) => [...prev, { role: "assistant", content: data.response }]);
+      const { data } = await chatApi.send({
+        message: "[confirm]",
+        confirm_action: true,
+        action_token: pendingAction.action_token,
+      });
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: data.response, timestamp: new Date().toISOString() },
+      ]);
       setPendingAction(null);
       queryClient.invalidateQueries({ queryKey: ["chatHistory"] });
     } catch (err) {
@@ -110,124 +213,166 @@ export default function ChatPage() {
     }
   };
 
-  const suggestions = [
-    "Show me unhealthy pods in production",
-    "Why is checkout-service failing?",
-    "Scale auth-service to 5 replicas",
-    "Generate ingress YAML for my service",
-  ];
+  const handleNewChat = () => {
+    setMessages([]);
+    setInput("");
+    setPendingAction(null);
+    setCurrentSession(null);
+    // Allow history to be loaded fresh if the user navigates away and back
+    historyLoadedRef.current = false;
+  };
+
+  const handleSelectSession = (id: string) => {
+    setCurrentSession(id);
+  };
+
+  const userInitial = user?.username?.charAt(0).toUpperCase() ?? "U";
+  // Show thinking dots only while waiting for the first token
+  const showThinkingDots =
+    streaming &&
+    (messages.length === 0 || messages[messages.length - 1]?.role === "user");
 
   return (
     <PageLayout variant="chat">
-        <div className="px-6 py-4 border-b border-dark-700/50 bg-dark-900/40 backdrop-blur-sm">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center">
-              <Bot className="w-4.5 h-4.5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-dark-100">AI Infrastructure Chat</h1>
-              <p className="text-xs text-dark-400">Connected to your live K8s clusters</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex-1 min-w-0 overflow-y-auto px-6 py-6 space-y-5">
-          {messages.length === 0 && (
-            <div className="flex flex-col items-center justify-center h-full -mt-10">
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-500/20 to-primary-700/20 border border-primary-500/20 flex items-center justify-center mb-5">
-                <Sparkles className="w-7 h-7 text-primary-400" />
-              </div>
-              <h2 className="text-lg font-semibold text-dark-100 mb-1">How can I help?</h2>
-              <p className="text-dark-400 text-sm max-w-md text-center mb-8">
-                I have live context of your Kubernetes clusters. Ask me about pods, deployments, or paste logs for analysis.
-              </p>
-              <div className="grid grid-cols-2 gap-2 max-w-lg w-full">
-                {suggestions.map((q) => (
-                  <button key={q} onClick={() => setInput(q)}
-                    className="text-left text-sm px-4 py-3 bg-dark-800/50 border border-dark-700/40 rounded-xl text-dark-300 hover:text-dark-100 hover:border-dark-600 hover:bg-dark-800 transition-all">
-                    {q}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {messages.map((msg, i) => (
-            <div key={i} className={`flex gap-3 ${msg.role === "user" ? "justify-end" : ""}`}>
-              {msg.role === "assistant" && (
-                <div className="w-8 h-8 rounded-lg bg-primary-600/15 border border-primary-600/20 flex items-center justify-center flex-shrink-0 mt-0.5">
-                  <Bot className="w-4 h-4 text-primary-400" />
-                </div>
-              )}
-              <div className={`max-w-[70%] min-w-0 break-words rounded-2xl px-4 py-3 ${
-                msg.role === "user"
-                  ? "bg-primary-600 text-white shadow-lg shadow-primary-600/10"
-                  : "bg-dark-800/70 border border-dark-700/40 text-dark-100"
-              }`}>
-                {msg.role === "assistant" ? (
-                  <div className="prose-chat"><ReactMarkdown>{msg.content}</ReactMarkdown></div>
-                ) : (
-                  <p className="text-sm leading-relaxed">{msg.content}</p>
-                )}
-              </div>
-              {msg.role === "user" && (
-                <div className="w-8 h-8 rounded-lg bg-dark-700/60 flex items-center justify-center flex-shrink-0 mt-0.5">
-                  <User className="w-4 h-4 text-dark-300" />
-                </div>
-              )}
-            </div>
-          ))}
-
-          {streaming && (
-            <div className="flex gap-3">
-              <div className="w-8 h-8 rounded-lg bg-primary-600/15 border border-primary-600/20 flex items-center justify-center">
-                <Bot className="w-4 h-4 text-primary-400" />
-              </div>
-              <div className="bg-dark-800/70 border border-dark-700/40 rounded-2xl px-5 py-3">
-                <div className="flex gap-1.5">
-                  <div className="w-2 h-2 bg-primary-400/60 rounded-full animate-bounce" />
-                  <div className="w-2 h-2 bg-primary-400/60 rounded-full animate-bounce [animation-delay:0.15s]" />
-                  <div className="w-2 h-2 bg-primary-400/60 rounded-full animate-bounce [animation-delay:0.3s]" />
-                </div>
-              </div>
-            </div>
-          )}
-          <div ref={bottomRef} />
-        </div>
-
-        {pendingAction && (
-          <div className="px-6 pb-2">
-            <div className="max-w-4xl mx-auto card !p-4 border-primary-500/20 bg-primary-600/[0.06]">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2 min-w-0">
-                  <ShieldCheck className="w-4 h-4 text-primary-400 flex-shrink-0" />
-                  <p className="text-sm font-medium text-dark-100 truncate">Needs confirmation</p>
-                </div>
-                <button onClick={() => setPendingAction(null)} className="text-dark-500 hover:text-dark-200 p-1.5 rounded-lg hover:bg-dark-800/40">
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="mt-3 prose-chat">
-                <ReactMarkdown>{pendingAction.plan_md || ""}</ReactMarkdown>
-              </div>
-              <div className="mt-4 flex gap-2">
-                <button onClick={handleConfirmAction} className="btn-primary text-sm">Confirm & Run</button>
-                <button onClick={() => setPendingAction(null)} className="btn-secondary text-sm">Cancel</button>
-              </div>
-            </div>
-          </div>
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* Conversation history panel */}
+        {isPanelOpen && (
+          <ConversationPanel
+            sessions={sessions}
+            currentSessionId={currentSessionId}
+            onNewChat={handleNewChat}
+            onSelectSession={handleSelectSession}
+          />
         )}
 
-        <div className="px-6 py-4 border-t border-dark-700/50 bg-dark-900/40 backdrop-blur-sm">
-          <div className="flex gap-3 max-w-4xl mx-auto">
-            <input type="text" className="input flex-1 !rounded-xl" placeholder="Ask about your infrastructure..."
-              value={input} onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && handleSend()} disabled={sending} />
-            <button onClick={handleSend} disabled={sending || !input.trim()} className="btn-primary !px-4 !rounded-xl">
-              <Send className="w-5 h-5" />
-            </button>
+        {/* Main chat column */}
+        <div className="flex flex-col flex-1 min-w-0">
+
+          {/* Header */}
+          <div className="flex items-center justify-between px-6 py-3.5 border-b border-dark-700/50 bg-dark-900/40 backdrop-blur-sm flex-shrink-0">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsPanelOpen(!isPanelOpen)}
+                className="p-1.5 text-dark-500 hover:text-dark-200 rounded-lg hover:bg-dark-800/40 transition-all"
+                title={isPanelOpen ? "Hide history" : "Show history"}
+              >
+                {isPanelOpen
+                  ? <PanelLeftClose className="w-4 h-4" />
+                  : <PanelLeftOpen className="w-4 h-4" />}
+              </button>
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow-md shadow-primary-600/20">
+                <Bot className="w-4 h-4 text-white" />
+              </div>
+              <div>
+                <h1 className="text-sm font-bold text-dark-100">OpsPilot AI</h1>
+                <p className="text-[11px] text-dark-400">Infrastructure Assistant</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              {streaming ? (
+                <span className="flex items-center gap-1.5 text-[11px] text-primary-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary-400 animate-pulse" />
+                  Thinking…
+                </span>
+              ) : (
+                <span className="flex items-center gap-1.5 text-[11px] text-success">
+                  <span className="w-1.5 h-1.5 rounded-full bg-success" />
+                  Ready
+                </span>
+              )}
+              <span className="badge badge-purple text-[10px]">phi3:mini</span>
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleNewChat}
+                  className="p-1.5 text-dark-500 hover:text-dark-200 rounded-lg hover:bg-dark-800/40 transition-all"
+                  title="New chat"
+                >
+                  <SquarePen className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Messages area */}
+          <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6 min-h-0">
+            {messages.length === 0 && !streaming && (
+              <div className="flex flex-col items-center justify-center h-full -mt-12">
+                <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-primary-500/15 to-primary-700/15 border border-primary-500/15 flex items-center justify-center mb-6 shadow-lg shadow-primary-600/10">
+                  <Sparkles className="w-8 h-8 text-primary-400" />
+                </div>
+                <h2 className="text-xl font-bold text-dark-100 mb-2">How can I help?</h2>
+                <p className="text-dark-400 text-sm max-w-sm text-center mb-10 leading-relaxed">
+                  Connected to your live Kubernetes clusters. Ask about pods, deployments, or analyze logs.
+                </p>
+              </div>
+            )}
+
+            {messages.map((msg, i) => (
+              <ChatMessage
+                key={i}
+                role={msg.role}
+                content={msg.content}
+                timestamp={msg.timestamp}
+                isStreaming={
+                  streaming &&
+                  !showThinkingDots &&
+                  i === messages.length - 1 &&
+                  msg.role === "assistant"
+                }
+                userInitial={userInitial}
+              />
+            ))}
+
+            {/* Thinking dots — shown before first assistant token arrives */}
+            {showThinkingDots && (
+              <div className="flex gap-3">
+                <div className="w-8 h-8 rounded-xl bg-primary-600/15 border border-primary-600/25 flex items-center justify-center flex-shrink-0 mt-0.5">
+                  <Bot className="w-4 h-4 text-primary-400" />
+                </div>
+                <div className="bg-dark-800/70 border border-dark-700/40 rounded-2xl rounded-tl-md px-5 py-3.5">
+                  <div className="flex gap-1.5 items-center">
+                    <div className="w-2 h-2 bg-primary-400/60 rounded-full animate-bounce" />
+                    <div className="w-2 h-2 bg-primary-400/60 rounded-full animate-bounce [animation-delay:0.15s]" />
+                    <div className="w-2 h-2 bg-primary-400/60 rounded-full animate-bounce [animation-delay:0.3s]" />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div ref={bottomRef} />
+          </div>
+
+          {/* Action confirmation card */}
+          {pendingAction && (
+            <ActionConfirmCard
+              planMarkdown={pendingAction.plan_md}
+              actionType={pendingAction.action_type}
+              onConfirm={handleConfirmAction}
+              onCancel={() => setPendingAction(null)}
+              isConfirming={sending}
+            />
+          )}
+
+          {/* Input area */}
+          <div className="px-6 py-4 border-t border-dark-700/50 bg-dark-900/40 backdrop-blur-sm flex-shrink-0">
+            <div className="max-w-4xl mx-auto">
+              <ChatInput
+                value={input}
+                onChange={setInput}
+                onSend={handleSend}
+                disabled={sending || streaming}
+                suggestedPrompts={messages.length === 0 ? SUGGESTIONS : []}
+                onPromptSelect={(p) => setInput(p)}
+                placeholder="Ask about your Kubernetes clusters, logs, or incidents…"
+                modelName="phi3:mini"
+              />
+            </div>
           </div>
         </div>
+      </div>
     </PageLayout>
   );
 }
