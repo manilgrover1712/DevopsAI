@@ -9,6 +9,11 @@ function norm(s: string): string {
   return (s || "").toLowerCase();
 }
 
+/** Color-variant class only (badge-red, badge-orange, …) without the .badge base — for custom-shaped chips. */
+export function severityBadgeVariant(severity: string): string {
+  return severityBadgeClass(severity).replace(/^badge /, "");
+}
+
 /** Badge layer class for a log/incident severity. */
 export function severityBadgeClass(severity: string): string {
   switch (norm(severity)) {
@@ -22,6 +27,7 @@ export function severityBadgeClass(severity: string): string {
     case "medium":
       return "badge badge-yellow";
     case "low":
+      return "badge badge-green";
     case "debug":
       return "badge badge-gray";
     case "info":
@@ -46,6 +52,7 @@ export function severityBarClass(severity: string): string {
     case "info":
       return "bg-info";
     case "low":
+      return "bg-success";
     case "debug":
     default:
       return "bg-dark-500";
@@ -94,11 +101,11 @@ export function incidentStatusBadgeClass(status: string): string {
     case "open":
       return "badge badge-red";
     case "investigating":
-      return "badge badge-orange";
-    case "identified":
       return "badge badge-yellow";
-    case "monitoring":
+    case "identified":
       return "badge badge-blue";
+    case "monitoring":
+      return "badge badge-purple";
     case "resolved":
       return "badge badge-green";
     default:

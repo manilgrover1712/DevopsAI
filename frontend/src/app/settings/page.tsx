@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import Sidebar from "@/components/Sidebar";
+import { PageLayout } from "@/components/PageLayout";
+import { FormField } from "@/components/ui/FormField";
 import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
 import { healthApi, aiConfigApi } from "@/lib/api";
@@ -121,9 +122,7 @@ export default function SettingsPage() {
   const badgeFor = (ok?: boolean) => (ok ? "badge-green" : "badge-red");
 
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="ml-64 flex-1 p-8 min-h-screen">
+    <PageLayout>
         <div className="page-header flex items-center justify-between">
           <div>
             <h1 className="page-title">Settings</h1>
@@ -134,7 +133,7 @@ export default function SettingsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="card">
             <h2 className="section-title mb-4">
-              <Settings2 className="w-5 h-5 text-primary-400" /> Preferences
+              <Settings2 className="w-4 h-4 text-primary-400" /> Preferences
             </h2>
 
             <div className="flex items-center justify-between p-4 rounded-xl bg-dark-900/40 border border-dark-700/40">
@@ -152,11 +151,15 @@ export default function SettingsPage() {
 
             <div className="mt-6">
               <h3 className="section-title mb-3">
-                <Activity className="w-5 h-5 text-emerald-400" /> System health
+                <Activity className="w-4 h-4 text-success" /> System health
               </h3>
 
               {loadingHealth ? (
-                <div className="text-sm text-dark-500">Checking...</div>
+                <div className="space-y-2">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="h-12 rounded-xl bg-dark-800/50 border border-dark-700/40 animate-pulse" />
+                  ))}
+                </div>
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between p-3 rounded-xl bg-dark-900/40 border border-dark-700/40">
@@ -193,7 +196,7 @@ export default function SettingsPage() {
 
           <div className="card">
             <h2 className="section-title mb-4">
-              <User className="w-5 h-5 text-primary-400" /> Account
+              <User className="w-4 h-4 text-primary-400" /> Account
             </h2>
 
             <div className="space-y-3">
@@ -229,8 +232,8 @@ export default function SettingsPage() {
         <div className="card mt-6">
           <div className="flex items-center justify-between mb-5">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center">
-                <Sparkles className="w-4 h-4 text-purple-400" />
+              <div className="w-9 h-9 rounded-xl bg-cpurple/10 border border-cpurple/20 flex items-center justify-center">
+                <Sparkles className="w-4 h-4 text-cpurple" />
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-dark-100">AI Model</h2>
@@ -365,25 +368,21 @@ export default function SettingsPage() {
               </div>
 
               {/* Model name */}
-              <div>
-                <label className="text-xs font-medium text-dark-300 block mb-1.5">Model Name</label>
+              <FormField label="Model Name" required>
                 <input
                   className="input w-full"
                   placeholder={PROVIDERS.find((p) => p.id === aiProvider)?.placeholder ?? "model-name"}
                   value={aiModel}
                   onChange={(e) => setAiModel(e.target.value)}
                 />
-              </div>
+              </FormField>
 
               {/* Base URL — only for ollama and openai_compatible */}
               {PROVIDERS.find((p) => p.id === aiProvider)?.needsUrl && (
-                <div>
-                  <label className="text-xs font-medium text-dark-300 block mb-1.5">
-                    Base URL{" "}
-                    {aiProvider === "ollama"
-                      ? "(e.g. http://localhost:11434)"
-                      : "(e.g. https://api.groq.com/openai/v1)"}
-                  </label>
+                <FormField
+                  label="Base URL"
+                  hint={aiProvider === "ollama" ? "e.g. http://localhost:11434" : "e.g. https://api.groq.com/openai/v1"}
+                >
                   <input
                     className="input w-full"
                     placeholder={
@@ -394,13 +393,12 @@ export default function SettingsPage() {
                     value={aiBaseUrl}
                     onChange={(e) => setAiBaseUrl(e.target.value)}
                   />
-                </div>
+                </FormField>
               )}
 
               {/* API key — only for providers that need it */}
               {PROVIDERS.find((p) => p.id === aiProvider)?.needsKey && (
-                <div>
-                  <label className="text-xs font-medium text-dark-300 block mb-1.5">API Key</label>
+                <FormField label="API Key">
                   <input
                     className="input w-full"
                     type="password"
@@ -408,7 +406,7 @@ export default function SettingsPage() {
                     value={aiApiKey}
                     onChange={(e) => setAiApiKey(e.target.value)}
                   />
-                </div>
+                </FormField>
               )}
 
               <div className="flex gap-2 pt-1">
@@ -430,7 +428,6 @@ export default function SettingsPage() {
             </div>
           )}
         </div>
-      </main>
-    </div>
+    </PageLayout>
   );
 }

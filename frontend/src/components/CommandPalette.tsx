@@ -1,0 +1,232 @@
+"use client";
+
+import { useEffect, useRef, useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Search,
+  LayoutDashboard,
+  MessageSquare,
+  FileText,
+  AlertTriangle,
+  Box,
+  Cloud,
+  DollarSign,
+  Users,
+  Settings,
+  Sun,
+  Moon,
+  LogOut,
+  ArrowRight,
+} from "lucide-react";
+import { usePaletteStore } from "@/stores/ui";
+import { useAuthStore } from "@/stores/auth";
+import { useThemeStore } from "@/stores/theme";
+import { hasFeature } from "@/lib/permissions";
+import { cn } from "@/lib/utils";
+
+interface Command {
+  id: string;
+  label: string;
+  group: string;
+  icon: typeof Search;
+  action: () => void;
+  keywords?: string;
+}
+
+export function CommandPalette() {
+  const { open, closePalette } = usePaletteStore();
+  const router = useRouter();
+  const { user, logout } = useAuthStore();
+  const { theme, toggleTheme } = useThemeStore();
+
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // Build command list based on user permissions
+  const commands = useMemo<Command[]>(() => {
+    const navigate = (href: string) => () => { router.push(href); closePalette(); };
+    const cmds: Command[] = [
+      { id: "dashboard", label: "Go to Dashboard", group: "Navigate", icon: LayoutDashboard, action: navigate("/dashboard"), keywords: "home overview" },
+    ];
+    if (hasFeature(user, "chat"))
+      cmds.push({ id: "chat", label: "Open AI Chat", group: "Navigate", icon: MessageSquare, action: navigate("/chat"), keywords: "ask ai infrastructure" });
+    if (hasFeature(user, "logs"))
+      cmds.push({ id: "logs", label: "Open Log Analyzer", group: "Navigate", icon: FileText, action: navigate("/logs"), keywords: "logs upload analyze" });
+    if (hasFeature(user, "incidents"))
+      cmds.push({ id: "incidents", label: "Open Incidents", group: "Navigate", icon: AlertTriangle, action: navigate("/incidents"), keywords: "rca outage" });
+    if (hasFeature(user, "kubernetes"))
+      cmds.push({ id: "k8s", label: "Open Kubernetes", group: "Navigate", icon: Box, action: navigate("/kubernetes"), keywords: "pods clusters k8s" });
+    if (hasFeature(user, "aws"))
+      cmds.push({ id: "aws", label: "Open AWS Config", group: "Navigate", icon: Cloud, action: navigate("/aws"), keywords: "amazon credentials profiles" });
+    if (hasFeature(user, "cost"))
+      cmds.push({ id: "cost", label: "Open AWS Cost", group: "Navigate", icon: DollarSign, action: navigate("/aws/cost"), keywords: "savings spend explorer" });
+    if (user?.role === "admin")
+      cmds.push({ id: "users", label: "Open Users & Permissions", group: "Navigate", icon: Users, action: navigate("/admin/users"), keywords: "admin manage roles access" });
+
+    cmds.push({ id: "settings", label: "Open Settings", group: "Navigate", icon: Settings, action: navigate("/settings"), keywords: "theme account preferences" });
+
+    // Actions
+    cmds.push({
+      id: "toggle-theme",
+      label: theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme",
+      group: "Actions",
+      icon: theme === "dark" ? Sun : Moon,
+      action: () => { toggleTheme(); closePalette(); },
+      keywords: "appearance color mode",
+    });
+    cmds.push({
+      id: "logout",
+      label: "Sign Out",
+      group: "Actions",
+      icon: LogOut,
+      action: () => { logout(); router.push("/login"); closePalette(); },
+      keywords: "log off exit",
+    });
+
+    return cmds;
+  }, [user, theme, router, closePalette, logout, toggleTheme]);
+
+  const filtered = useMemo(() => {
+    if (!query.trim()) return commands;
+    const q = query.toLowerCase();
+    return commands.filter(
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        c.keywords?.includes(q) ||
+        c.group.toLowerCase().includes(q)
+    );
+  }, [commands, query]);
+
+  // Group results
+  const grouped = useMemo(() => {
+    const map = new Map<string, Command[]>();
+    for (const cmd of filtered) {
+      const g = map.get(cmd.group) ?? [];
+      g.push(cmd);
+      map.set(cmd.group, g);
+    }
+    return map;
+  }, [filtered]);
+
+  const flatFiltered = filtered; // for keyboard nav
+
+  // Reset on open
+  useEffect(() => {
+    if (open) {
+      setQuery("");
+      setSelected(0);
+      setTimeout(() => inputRef.current?.focus(), 10);
+    }
+  }, [open]);
+
+  // Global ⌘K / Ctrl+K listener
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+        e.preventDefault();
+        usePaletteStore.getState().togglePalette();
+      }
+      if (e.key === "Escape") usePaletteStore.getState().closePalette();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
+  // Keyboard navigation inside palette
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSelected((s) => Math.min(s + 1, flatFiltered.length - 1));
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSelected((s) => Math.max(s - 1, 0));
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        flatFiltered[selected]?.action();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [open, flatFiltered, selected]);
+
+  // Scroll selected into view
+  useEffect(() => {
+    const el = listRef.current?.querySelector(`[data-idx="${selected}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+
+  if (!open) return null;
+
+  let cursor = 0;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh] bg-black/60 backdrop-blur-sm"
+      onClick={closePalette}
+    >
+      <div
+        className="w-full max-w-lg mx-4 bg-dark-800 border border-dark-700/60 rounded-2xl shadow-2xl shadow-black/50 overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Input */}
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-dark-700/50">
+          <Search className="w-4 h-4 text-dark-500 flex-shrink-0" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => { setQuery(e.target.value); setSelected(0); }}
+            placeholder="Search commands…"
+            className="flex-1 bg-transparent text-dark-100 placeholder-dark-500 outline-none text-sm"
+          />
+          <kbd className="text-[10px] bg-dark-700/60 border border-dark-600/40 px-1.5 py-0.5 rounded font-mono text-dark-400">Esc</kbd>
+        </div>
+
+        {/* Results */}
+        <div ref={listRef} className="max-h-80 overflow-y-auto py-2">
+          {filtered.length === 0 ? (
+            <p className="text-center text-dark-500 text-sm py-8">No commands found</p>
+          ) : (
+            Array.from(grouped.entries()).map(([group, items]) => (
+              <div key={group}>
+                <p className="text-[10px] uppercase tracking-wider text-dark-600 font-semibold px-4 py-1.5">{group}</p>
+                {items.map((cmd) => {
+                  const idx = cursor++;
+                  const isSelected = selected === idx;
+                  const Icon = cmd.icon;
+                  return (
+                    <button
+                      key={cmd.id}
+                      data-idx={idx}
+                      onClick={cmd.action}
+                      onMouseEnter={() => setSelected(idx)}
+                      className={cn(
+                        "w-full flex items-center gap-3 px-4 py-2.5 text-sm text-left transition-colors",
+                        isSelected ? "bg-primary-600/15 text-primary-300" : "text-dark-300 hover:bg-dark-700/40"
+                      )}
+                    >
+                      <Icon className={cn("w-4 h-4 flex-shrink-0", isSelected ? "text-primary-400" : "text-dark-500")} />
+                      <span className="flex-1">{cmd.label}</span>
+                      {isSelected && <ArrowRight className="w-3.5 h-3.5 text-primary-500/60 flex-shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Footer hint */}
+        <div className="flex items-center gap-4 px-4 py-2.5 border-t border-dark-700/40 text-[11px] text-dark-600">
+          <span><kbd className="font-mono bg-dark-700/50 px-1 rounded">↑↓</kbd> navigate</span>
+          <span><kbd className="font-mono bg-dark-700/50 px-1 rounded">↵</kbd> select</span>
+          <span><kbd className="font-mono bg-dark-700/50 px-1 rounded">Esc</kbd> close</span>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -7,6 +7,11 @@ import { useRequireAuth } from "@/hooks/useRequireAuth";
 import { PageLayout } from "@/components/PageLayout";
 import { ListRowsSkeleton, StatCardsSkeleton } from "@/components/LoadingSkeleton";
 import { EmptyState } from "@/components/EmptyState";
+import { StatCard } from "@/components/ui/StatCard";
+import { FilterPill } from "@/components/ui/FilterPill";
+import { Drawer } from "@/components/ui/Drawer";
+import { FormField } from "@/components/ui/FormField";
+import { severityBadgeClass, severityBarClass } from "@/lib/severity";
 import toast from "react-hot-toast";
 import { cn } from "@/lib/utils";
 import {
@@ -20,36 +25,12 @@ type LogSeverity = "debug" | "info" | "warning" | "error" | "critical";
 type LogSource = "kubernetes" | "docker" | "cloudwatch" | "application" | "loki" | "elk";
 type AnalysisFilter = "all" | "analyzed" | "pending";
 
-// ─── Severity helpers ─────────────────────────────────────────────────────────
-
-const SEV_BAR: Record<string, string> = {
-  critical: "bg-red-500",
-  error:    "bg-red-400",
-  warning:  "bg-yellow-400",
-  info:     "bg-blue-400",
-  debug:    "bg-gray-500",
-};
-
-const SEV_BADGE: Record<string, string> = {
-  critical: "text-red-400 bg-red-500/10 border-red-500/20",
-  error:    "text-red-300 bg-red-500/10 border-red-500/20",
-  warning:  "text-yellow-400 bg-yellow-500/10 border-yellow-500/20",
-  info:     "text-blue-400 bg-blue-500/10 border-blue-500/20",
-  debug:    "text-gray-400 bg-gray-500/10 border-gray-500/20",
-};
-
-function sevBadge(sev: string) {
-  return SEV_BADGE[sev.toLowerCase()] ?? SEV_BADGE.debug;
-}
-
-function sevBar(sev: string) {
-  return SEV_BAR[sev.toLowerCase()] ?? SEV_BAR.debug;
-}
-
 // ─── Time helper ──────────────────────────────────────────────────────────────
 
-function timeAgo(iso: string): string {
+function timeAgo(iso: string | null | undefined): string {
+  if (!iso) return "—";
   const diff = Date.now() - new Date(iso).getTime();
+  if (isNaN(diff)) return "—";
   const m = Math.floor(diff / 60000);
   if (m < 1) return "just now";
   if (m < 60) return `${m}m ago`;
@@ -71,58 +52,17 @@ function StatCards({ stats, loading }: { stats: LogStatsResponse | null; loading
       ? Math.round((stats.analyzed / stats.total) * 100)
       : 0;
 
-  const cards = [
-    {
-      label: "Total Logs",
-      value: stats?.total ?? 0,
-      sub: null as string | null,
-      icon: FileText,
-      color: "text-blue-400",
-      iconBg: "bg-blue-500/10",
-    },
-    {
-      label: "Analyzed",
-      value: stats?.analyzed ?? 0,
-      sub: `(${analyzedPct}%)`,
-      icon: CheckCircle,
-      color: "text-green-400",
-      iconBg: "bg-green-500/10",
-    },
-    {
-      label: "Errors & Criticals",
-      value: stats?.errors_and_criticals ?? 0,
-      sub: null as string | null,
-      icon: AlertTriangle,
-      color: (stats?.errors_and_criticals ?? 0) > 0 ? "text-red-400" : "text-gray-400",
-      iconBg: (stats?.errors_and_criticals ?? 0) > 0 ? "bg-red-500/10" : "bg-gray-500/10",
-    },
-    {
-      label: "This Week",
-      value: stats?.this_week ?? 0,
-      sub: null as string | null,
-      icon: Clock,
-      color: "text-purple-400",
-      iconBg: "bg-purple-500/10",
-    },
-  ];
-
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-      {cards.map((c) => (
-        <div
-          key={c.label}
-          className="rounded-xl bg-dark-900/50 border border-dark-700/30 p-4 flex items-center gap-3"
-        >
-          <div className={cn("w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0", c.iconBg)}>
-            <c.icon className={cn("w-5 h-5", c.color)} />
-          </div>
-          <div>
-            <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium">{c.label}</p>
-            <p className={cn("text-2xl font-bold mt-0.5 leading-none", c.color)}>{c.value}</p>
-            {c.sub && <p className="text-xs text-dark-500 mt-0.5">{c.sub}</p>}
-          </div>
-        </div>
-      ))}
+      <StatCard label="Total Logs" value={stats?.total ?? 0} icon={FileText} tone="info" />
+      <StatCard label="Analyzed" value={stats?.analyzed ?? 0} hint={`${analyzedPct}% of all logs`} icon={CheckCircle} tone="success" />
+      <StatCard
+        label="Errors & Criticals"
+        value={stats?.errors_and_criticals ?? 0}
+        icon={AlertTriangle}
+        tone={(stats?.errors_and_criticals ?? 0) > 0 ? "danger" : "neutral"}
+      />
+      <StatCard label="This Week" value={stats?.this_week ?? 0} icon={Clock} tone="primary" />
     </div>
   );
 }
@@ -141,73 +81,50 @@ function LogDetailPanel({
   isAnalyzing: boolean;
 }) {
   return (
-    <>
-      {/* Backdrop */}
-      <div className="fixed inset-0 bg-black/50 z-30" onClick={onClose} />
-
-      {/* Panel */}
-      <div className="fixed right-0 top-0 h-full w-full md:w-[52%] z-40 bg-dark-900 border-l border-dark-700 flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 p-5 border-b border-dark-700/50 flex-shrink-0">
-          <div className="flex-1 min-w-0">
-            <h2 className="text-sm font-semibold text-dark-100 leading-snug break-words">
-              {log.filename || `Log #${log.id}`}
-            </h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-dark-500 hover:text-dark-200 rounded-lg hover:bg-dark-700/30 flex-shrink-0 mt-0.5"
-          >
-            <X className="w-4 h-4" />
-          </button>
+    <Drawer
+      open
+      onClose={onClose}
+      width="lg"
+      title={log.filename || `Log #${log.id}`}
+      subtitle={new Date(log.timestamp).toLocaleString()}
+      headerActions={
+        <>
+          <span className="badge badge-purple">{log.source || "application"}</span>
+          <span className={cn(severityBadgeClass(log.severity), "capitalize")}>{log.severity}</span>
+        </>
+      }
+    >
+      <div className="space-y-6">
+        {/* Raw log */}
+        <div>
+          <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-2">Raw Log</p>
+          <pre className="bg-dark-900/60 border border-dark-700/40 rounded-xl p-4 text-xs font-mono overflow-auto max-h-72 text-dark-200 whitespace-pre-wrap break-words leading-relaxed">
+            {log.raw_log}
+          </pre>
         </div>
 
-        {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
-          {/* Metadata strip */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="border rounded-full px-2 py-0.5 text-xs bg-purple-500/10 text-purple-400 border-purple-500/20">
-              {log.source || "application"}
-            </span>
-            <span className={cn("border rounded-full px-2 py-0.5 text-xs capitalize", sevBadge(log.severity))}>
-              {log.severity}
-            </span>
-            <span className="text-xs text-dark-500">
-              {new Date(log.created_at).toLocaleString()}
-            </span>
-          </div>
-
-          {/* Raw log */}
-          <div>
-            <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-2">Raw Log</p>
-            <pre className="bg-dark-800 rounded p-4 text-xs font-mono overflow-auto max-h-64 text-gray-300 whitespace-pre-wrap break-words">
-              {log.raw_log}
-            </pre>
-          </div>
-
-          {/* AI Analysis */}
-          <div>
-            <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-2 flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-yellow-400" /> AI Analysis
-            </p>
-            {log.ai_analysis ? (
-              <div className="bg-dark-800/60 border border-dark-700/40 rounded-xl p-4 text-sm text-dark-200 whitespace-pre-wrap leading-relaxed">
-                {log.ai_analysis}
-              </div>
-            ) : (
-              <button
-                onClick={onAnalyze}
-                disabled={isAnalyzing}
-                className="w-full flex items-center justify-center gap-2 py-4 rounded-xl border border-dashed border-yellow-500/30 text-yellow-400 hover:border-yellow-500/50 hover:bg-yellow-500/5 transition-all text-sm font-medium"
-              >
-                {isAnalyzing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
-                {isAnalyzing ? "Analyzing…" : "Analyze with AI"}
-              </button>
-            )}
-          </div>
+        {/* AI Analysis */}
+        <div>
+          <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-2 flex items-center gap-1.5">
+            <Zap className="w-3.5 h-3.5 text-warning" /> AI Analysis
+          </p>
+          {log.ai_analysis ? (
+            <div className="bg-dark-800/60 border border-dark-700/40 rounded-xl p-4 text-sm text-dark-200 whitespace-pre-wrap leading-relaxed">
+              {log.ai_analysis}
+            </div>
+          ) : (
+            <button
+              onClick={onAnalyze}
+              disabled={isAnalyzing}
+              className="w-full flex items-center justify-center gap-2 py-4 rounded-xl border border-dashed border-warning/30 text-warning hover:border-warning/50 hover:bg-warning/5 transition-all text-sm font-medium"
+            >
+              {isAnalyzing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+              {isAnalyzing ? "Analyzing…" : "Analyze with AI"}
+            </button>
+          )}
         </div>
       </div>
-    </>
+    </Drawer>
   );
 }
 
@@ -311,8 +228,7 @@ function UploadModal({
                 autoFocus
               />
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Source</label>
+                <FormField label="Source">
                   <select
                     className="input capitalize"
                     value={source}
@@ -322,9 +238,8 @@ function UploadModal({
                       <option key={s} value={s}>{s}</option>
                     ))}
                   </select>
-                </div>
-                <div>
-                  <label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Severity</label>
+                </FormField>
+                <FormField label="Severity">
                   <select
                     className="input capitalize"
                     value={severity}
@@ -334,7 +249,7 @@ function UploadModal({
                       <option key={s} value={s}>{s}</option>
                     ))}
                   </select>
-                </div>
+                </FormField>
               </div>
               <div className="flex gap-2 pt-1">
                 <button
@@ -383,8 +298,7 @@ function UploadModal({
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Source</label>
+                <FormField label="Source">
                   <select
                     className="input capitalize"
                     value={source}
@@ -394,9 +308,8 @@ function UploadModal({
                       <option key={s} value={s}>{s}</option>
                     ))}
                   </select>
-                </div>
-                <div>
-                  <label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Severity</label>
+                </FormField>
+                <FormField label="Severity">
                   <select
                     className="input capitalize"
                     value={severity}
@@ -406,7 +319,7 @@ function UploadModal({
                       <option key={s} value={s}>{s}</option>
                     ))}
                   </select>
-                </div>
+                </FormField>
               </div>
               <div className="flex gap-2 pt-1">
                 <button
@@ -547,56 +460,36 @@ export default function LogsPage() {
         </div>
 
         {/* Source pills */}
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {sourcePills.map((pill) => (
-            <button
+            <FilterPill
               key={pill}
-              type="button"
+              label={pill === "all" ? "All" : pill.charAt(0).toUpperCase() + pill.slice(1)}
+              active={sourceFilter === pill}
               onClick={() => setSourceFilter(pill as LogSource | "all")}
-              className={cn(
-                "px-3 py-1 rounded-full text-xs font-medium border transition-all capitalize",
-                sourceFilter === pill
-                  ? "bg-primary-600/20 border-primary-500/40 text-primary-300"
-                  : "bg-dark-900/40 border-dark-700/40 text-dark-500 hover:border-dark-600 hover:text-dark-300"
-              )}
-            >
-              {pill === "all" ? "All" : pill}
-            </button>
+            />
           ))}
         </div>
 
         {/* Severity + analysis pills */}
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {severityPills.map((pill) => (
-            <button
+            <FilterPill
               key={pill}
-              type="button"
+              label={pill === "all" ? "All" : pill.charAt(0).toUpperCase() + pill.slice(1)}
+              tone={pill === "all" ? undefined : pill}
+              active={severityFilter === pill}
               onClick={() => setSeverityFilter(pill as LogSeverity | "all")}
-              className={cn(
-                "px-3 py-1 rounded-full text-xs font-medium border transition-all capitalize",
-                severityFilter === pill
-                  ? "bg-primary-600/20 border-primary-500/40 text-primary-300"
-                  : "bg-dark-900/40 border-dark-700/40 text-dark-500 hover:border-dark-600 hover:text-dark-300"
-              )}
-            >
-              {pill === "all" ? "All" : pill}
-            </button>
+            />
           ))}
           <span className="text-dark-700 mx-1 select-none">|</span>
           {analysisPills.map((pill) => (
-            <button
+            <FilterPill
               key={pill}
-              type="button"
+              label={pill === "all" ? "All" : pill.charAt(0).toUpperCase() + pill.slice(1)}
+              active={analysisFilter === pill}
               onClick={() => setAnalysisFilter(pill)}
-              className={cn(
-                "px-3 py-1 rounded-full text-xs font-medium border transition-all capitalize",
-                analysisFilter === pill
-                  ? "bg-primary-600/20 border-primary-500/40 text-primary-300"
-                  : "bg-dark-900/40 border-dark-700/40 text-dark-500 hover:border-dark-600 hover:text-dark-300"
-              )}
-            >
-              {pill === "all" ? "All" : pill}
-            </button>
+            />
           ))}
           {(search || sourceFilter !== "all" || severityFilter !== "all" || analysisFilter !== "all") && (
             <button
@@ -654,7 +547,7 @@ export default function LogsPage() {
                 )}
               >
                 {/* Left severity bar */}
-                <div className={cn("absolute left-0 top-0 bottom-0 w-[3px] rounded-l-xl", sevBar(log.severity))} />
+                <div className={cn("absolute left-0 top-0 bottom-0 w-[3px] rounded-l-xl", severityBarClass(log.severity))} />
 
                 {/* Icon */}
                 <FileText className="w-4 h-4 text-dark-500 flex-shrink-0 mt-0.5 ml-1" />
@@ -671,13 +564,9 @@ export default function LogsPage() {
 
                 {/* Right side */}
                 <div className="flex flex-col items-end gap-1.5 flex-shrink-0 ml-2">
-                  <span className="border rounded-full px-2 py-0.5 text-xs bg-purple-500/10 text-purple-400 border-purple-500/20">
-                    {log.source || "application"}
-                  </span>
-                  <span className={cn("border rounded-full px-2 py-0.5 text-xs capitalize", sevBadge(log.severity))}>
-                    {log.severity}
-                  </span>
-                  <span className="text-[11px] text-dark-500">{timeAgo(log.created_at)}</span>
+                  <span className="badge badge-purple">{log.source || "application"}</span>
+                  <span className={cn(severityBadgeClass(log.severity), "capitalize")}>{log.severity}</span>
+                  <span className="text-[11px] text-dark-500">{timeAgo(log.timestamp)}</span>
                   {!log.ai_analysis && (
                     <button
                       type="button"
@@ -687,7 +576,7 @@ export default function LogsPage() {
                         analyzeMutation.mutate(log.id);
                       }}
                       disabled={analyzeMutation.isPending && analyzeMutation.variables === log.id}
-                      className="flex items-center gap-1 text-[11px] text-yellow-400 hover:text-yellow-300 transition-colors"
+                      className="flex items-center gap-1 text-[11px] text-warning hover:text-warning/80 transition-colors"
                     >
                       {analyzeMutation.isPending && analyzeMutation.variables === log.id
                         ? <Loader2 className="w-3 h-3 animate-spin" />

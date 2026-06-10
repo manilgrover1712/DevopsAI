@@ -1,12 +1,16 @@
 "use client";
 
 
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dashboardApi } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import { PageLayout } from "@/components/PageLayout";
 import { ErrorCard } from "@/components/ErrorCard";
+import { ListRowsSkeleton } from "@/components/LoadingSkeleton";
+import { HealthStrip } from "@/components/ui/HealthStrip";
+import { severityBadgeClass, incidentStatusBadgeClass } from "@/lib/severity";
 import {
   AlertTriangle,
   CheckCircle,
@@ -76,20 +80,6 @@ function SeverityDonut({ incidents }: { incidents: { severity: string }[] }) {
   );
 }
 
-const severityBadge: Record<string, string> = {
-  critical: "badge-red",
-  high: "badge-orange",
-  medium: "badge-yellow",
-  low: "badge-green",
-};
-const statusBadge: Record<string, string> = {
-  resolved: "badge-green",
-  open: "badge-red",
-  investigating: "badge-yellow",
-  identified: "badge-blue",
-  monitoring: "badge-purple",
-};
-
 type SubStat = {
   label: string;
   value: string | number;
@@ -108,7 +98,11 @@ function SubStatCard({ stat, loading }: { stat: SubStat; loading: boolean }) {
       </div>
       <div className="min-w-0">
         <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium truncate">{stat.label}</p>
-        <p className="text-xl font-bold text-dark-100 mt-0.5">{loading ? "—" : stat.value}</p>
+        {loading ? (
+          <div className="h-6 w-12 mt-1 bg-dark-700/40 rounded-lg animate-pulse" />
+        ) : (
+          <p className="text-xl font-bold text-dark-100 mt-0.5 tabular-nums">{stat.value}</p>
+        )}
       </div>
     </div>
   );
@@ -136,7 +130,11 @@ function KpiTile({ kpi, loading }: { kpi: Kpi; loading: boolean }) {
       </div>
       <div className="min-w-0">
         <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium truncate">{kpi.label}</p>
-        <p className={`text-2xl font-bold mt-0.5 leading-none ${kpi.color}`}>{loading ? "—" : kpi.value}</p>
+        {loading ? (
+          <div className="h-7 w-14 mt-1 bg-dark-700/40 rounded-lg animate-pulse" />
+        ) : (
+          <p className={`text-2xl font-bold mt-0.5 leading-none tabular-nums ${kpi.color}`}>{kpi.value}</p>
+        )}
       </div>
       <ArrowUpRight className="w-4 h-4 text-dark-600 group-hover:text-dark-400 ml-auto flex-shrink-0 transition-colors" />
     </Link>
@@ -204,13 +202,22 @@ export default function DashboardPage() {
   const user = useRequireAuth();
   const token = useAuthStore((s) => s.token);
 
-  const { data: summary, isLoading, isError, refetch } = useQuery({
+  const { data: summary, isLoading, isError, refetch, dataUpdatedAt } = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => dashboardApi.summary().then((r) => r.data),
     enabled: !!(token || user),
     staleTime: 30_000,
+    refetchInterval: 30_000,
     retry: 1,
   });
+
+  // Ticks every 5s so the "Updated Xs ago" label stays current.
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 5_000);
+    return () => clearInterval(id);
+  }, []);
+  const updatedSecs = dataUpdatedAt ? Math.max(0, Math.round((now - dataUpdatedAt) / 1000)) : null;
 
   const k8s = summary?.kubernetes;
   const costByProfile = summary?.cost_by_profile || [];
@@ -292,14 +299,25 @@ export default function DashboardPage() {
 
   return (
     <PageLayout>
-        <div className="page-header flex items-center justify-between">
+        <div className="page-header flex items-center justify-between flex-wrap gap-4">
           <div>
             <h1 className="page-title">Dashboard</h1>
-            <p className="page-subtitle">Overview by incidents, logs, Kubernetes, and cost</p>
+            <p className="page-subtitle flex items-center gap-2">
+              Overview by incidents, logs, Kubernetes, and cost
+              {updatedSecs !== null && !isLoading && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-dark-500">
+                  <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+                  Updated {updatedSecs < 5 ? "just now" : `${updatedSecs}s ago`} · auto-refresh
+                </span>
+              )}
+            </p>
           </div>
-          <Link href="/chat" className="btn-primary flex items-center gap-2 text-sm">
-            Ask AI <ArrowUpRight className="w-4 h-4" />
-          </Link>
+          <div className="flex items-center gap-3">
+            <HealthStrip />
+            <Link href="/chat" className="btn-primary flex items-center gap-2 text-sm">
+              Ask AI <ArrowUpRight className="w-4 h-4" />
+            </Link>
+          </div>
         </div>
 
         {isError && (
@@ -335,7 +353,7 @@ export default function DashboardPage() {
             ) : null}
             <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-3">Recent</p>
             {isLoading ? (
-              <p className="text-dark-400 text-sm py-6 text-center">Loading...</p>
+              <ListRowsSkeleton rows={3} />
             ) : !summary?.recent_incidents?.length ? (
               <div className="empty-state !py-8">
                 <CheckCircle className="empty-icon !w-8 !h-8" />
@@ -364,8 +382,8 @@ export default function DashboardPage() {
                       </p>
                     </div>
                     <div className="flex flex-col gap-1 items-end flex-shrink-0">
-                      <span className={`badge ${severityBadge[inc.severity] || "badge-gray"}`}>{inc.severity}</span>
-                      <span className={`badge ${statusBadge[inc.status] || "badge-gray"}`}>{inc.status}</span>
+                      <span className={severityBadgeClass(inc.severity)}>{inc.severity}</span>
+                      <span className={incidentStatusBadgeClass(inc.status)}>{inc.status}</span>
                     </div>
                   </Link>
                 ))}

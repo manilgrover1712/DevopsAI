@@ -15,6 +15,7 @@ export function Drawer({
   subtitle,
   width = "lg",
   headerActions,
+  footer,
   children,
 }: {
   open: boolean;
@@ -23,6 +24,7 @@ export function Drawer({
   subtitle?: React.ReactNode;
   width?: "md" | "lg";
   headerActions?: React.ReactNode;
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   useEffect(() => {
@@ -69,6 +71,11 @@ export function Drawer({
           </div>
         </header>
         <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+        {footer && (
+          <footer className="flex items-center justify-between gap-2 px-6 py-4 border-t border-dark-700/50 bg-dark-900/40 flex-shrink-0">
+            {footer}
+          </footer>
+        )}
       </aside>
     </div>
   );

@@ -9,6 +9,8 @@ import { AWS_COMMON_REGIONS } from "@/lib/awsRegions";
 import { PageLayout } from "@/components/PageLayout";
 import { LoadingSpinner } from "@/components/LoadingSkeleton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { EmptyState } from "@/components/EmptyState";
+import { FormField } from "@/components/ui/FormField";
 import { Cloud, Plus, CheckCircle, XCircle, Loader2, Trash2, Wifi, Eye, EyeOff, RefreshCw } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -82,11 +84,11 @@ export default function AwsPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="card">
-            <h2 className="section-title mb-1"><RefreshCw className="w-5 h-5 text-primary-400" /> Auto-Detected Profiles</h2>
+            <h2 className="section-title mb-1"><RefreshCw className="w-4 h-4 text-primary-400" /> Auto-Detected Profiles</h2>
             <p className="text-xs text-dark-500 mb-4">From ~/.aws/credentials and ~/.aws/config</p>
             {isLoading ? <LoadingSpinner label="Scanning profiles…" />
             : !profiles?.detected_profiles?.length ? (
-              <div className="empty-state !py-8"><Cloud className="empty-icon !w-10 !h-10" /><p className="empty-text">No profiles detected</p><p className="empty-hint">Configure ~/.aws/credentials or add manually</p></div>
+              <EmptyState icon={Cloud} title="No profiles detected" description="Configure ~/.aws/credentials or add credentials manually." />
             ) : (
               <div className="space-y-2">
                 {profiles.detected_profiles.map((p) => {
@@ -119,9 +121,13 @@ export default function AwsPage() {
           </div>
 
           <div className="card">
-            <h2 className="section-title mb-4"><Cloud className="w-5 h-5 text-info" /> Saved Credentials</h2>
+            <h2 className="section-title mb-4"><Cloud className="w-4 h-4 text-info" /> Saved Credentials</h2>
             {!profiles?.saved_credentials?.length ? (
-              <div className="empty-state !py-8"><Cloud className="empty-icon !w-10 !h-10" /><p className="empty-text">No saved credentials</p><p className="empty-hint">{isAdmin ? "Click &quot;Add Credentials&quot; to add AWS keys" : "Ask an administrator to configure saved credentials if needed."}</p></div>
+              <EmptyState
+                icon={Cloud}
+                title="No saved credentials"
+                description={isAdmin ? 'Click "Add Credentials" to add AWS keys.' : "Ask an administrator to configure saved credentials if needed."}
+              />
             ) : (
               <div className="space-y-2">
                 {profiles.saved_credentials.map((c) => (
@@ -148,19 +154,28 @@ export default function AwsPage() {
 
         {showAddForm && isAdmin && (
           <div className="card mt-6">
-            <h2 className="section-title mb-4"><Plus className="w-5 h-5 text-primary-400" /> Add AWS Credentials</h2>
+            <h2 className="section-title mb-4"><Plus className="w-4 h-4 text-primary-400" /> Add AWS Credentials</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div><label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Profile Name</label><input className="input" placeholder="e.g. production" value={form.profile_name} onChange={(e) => setForm({ ...form, profile_name: e.target.value })} /></div>
-              <div><label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Region</label><select className="input" value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })}>{AWS_COMMON_REGIONS.map((r) => <option key={r.code} value={r.code}>{r.code} — {r.label}</option>)}</select></div>
-              <div><label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Access Key ID</label><input className="input font-mono text-sm" placeholder="AKIA..." value={form.aws_access_key_id} onChange={(e) => setForm({ ...form, aws_access_key_id: e.target.value })} /></div>
-              <div>
-                <label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Secret Access Key</label>
+              <FormField label="Profile Name" required>
+                <input className="input" placeholder="e.g. production" value={form.profile_name} onChange={(e) => setForm({ ...form, profile_name: e.target.value })} />
+              </FormField>
+              <FormField label="Region">
+                <select className="input" value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })}>{AWS_COMMON_REGIONS.map((r) => <option key={r.code} value={r.code}>{r.code} — {r.label}</option>)}</select>
+              </FormField>
+              <FormField label="Access Key ID" required>
+                <input className="input font-mono text-sm" placeholder="AKIA..." value={form.aws_access_key_id} onChange={(e) => setForm({ ...form, aws_access_key_id: e.target.value })} />
+              </FormField>
+              <FormField label="Secret Access Key" required>
                 <div className="relative">
                   <input type={showSecret ? "text" : "password"} className="input font-mono text-sm pr-10" placeholder="••••••••" value={form.aws_secret_access_key} onChange={(e) => setForm({ ...form, aws_secret_access_key: e.target.value })} />
                   <button type="button" onClick={() => setShowSecret(!showSecret)} className="absolute right-3 top-1/2 -translate-y-1/2 text-dark-500 hover:text-dark-300">{showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</button>
                 </div>
+              </FormField>
+              <div className="md:col-span-2">
+                <FormField label="Session Token" hint="Only needed for temporary STS credentials.">
+                  <input className="input font-mono text-sm" placeholder="Optional" value={form.aws_session_token} onChange={(e) => setForm({ ...form, aws_session_token: e.target.value })} />
+                </FormField>
               </div>
-              <div className="md:col-span-2"><label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Session Token (optional)</label><input className="input font-mono text-sm" placeholder="Optional" value={form.aws_session_token} onChange={(e) => setForm({ ...form, aws_session_token: e.target.value })} /></div>
             </div>
             {manualTestResult && (
               <div className={`mt-4 p-4 rounded-xl text-sm ${manualTestResult.success ? "bg-success/10 border border-success/20" : "bg-danger/10 border border-danger/20"}`}>

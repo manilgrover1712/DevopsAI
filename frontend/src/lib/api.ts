@@ -11,7 +11,8 @@ export interface LogEntry {
   raw_log: string;
   filename?: string | null;
   ai_analysis?: string | null;
-  created_at: string;
+  timestamp: string;
+  created_at?: string | null;
 }
 
 export interface LogStatsResponse {
@@ -262,11 +263,89 @@ export const k8sApi = {
     params.append("namespace", namespace);
     return api.get(`/k8s/ingresses?${params}`);
   },
+  describePod: (podName: string, cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams();
+    if (cluster) params.append("cluster", cluster);
+    params.append("namespace", namespace);
+    return api.get(`/k8s/pods/${podName}/describe?${params}`);
+  },
   scan: (cluster?: string, namespace = "default") => {
     const params = new URLSearchParams();
     if (cluster) params.append("cluster", cluster);
     params.append("namespace", namespace);
     return api.post(`/k8s/scan?${params}`);
+  },
+  getNodes: (cluster?: string) => {
+    const params = cluster ? `?cluster=${encodeURIComponent(cluster)}` : "";
+    return api.get(`/k8s/nodes${params}`);
+  },
+  getClusterResources: (cluster?: string) => {
+    const params = cluster ? `?cluster=${encodeURIComponent(cluster)}` : "";
+    return api.get(`/k8s/cluster-resources${params}`);
+  },
+  describeNode: (nodeName: string, cluster?: string) => {
+    const params = cluster ? `?cluster=${encodeURIComponent(cluster)}` : "";
+    return api.get(`/k8s/nodes/${encodeURIComponent(nodeName)}/describe${params}`);
+  },
+
+  // ConfigMaps
+  configMaps: (cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.get(`/k8s/configmaps?${params}`);
+  },
+  describeConfigMap: (cmName: string, cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.get(`/k8s/configmaps/${encodeURIComponent(cmName)}/describe?${params}`);
+  },
+
+  // Describe routes
+  describeDeployment: (name: string, cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.get(`/k8s/deployments/${encodeURIComponent(name)}/describe?${params}`);
+  },
+  describeService: (name: string, cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.get(`/k8s/services/${encodeURIComponent(name)}/describe?${params}`);
+  },
+  describeIngress: (name: string, cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.get(`/k8s/ingresses/${encodeURIComponent(name)}/describe?${params}`);
+  },
+
+  // Generic YAML get / patch
+  getResourceYaml: (resourceType: string, name: string, cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.get(`/k8s/resources/${resourceType}/${encodeURIComponent(name)}/yaml?${params}`);
+  },
+  patchResourceYaml: (resourceType: string, name: string, yamlContent: string, cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.put(`/k8s/resources/${resourceType}/${encodeURIComponent(name)}/yaml?${params}`, { yaml_content: yamlContent });
+  },
+
+  // Pod delete
+  deletePod: (podName: string, cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.delete(`/k8s/pods/${encodeURIComponent(podName)}?${params}`);
+  },
+
+  // WebSocket URL builder for pod exec (NOT an axios call)
+  podExecWsUrl: (podName: string, namespace: string, cluster?: string, container?: string): string => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("token") ?? "" : "";
+    const wsBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000")
+      .replace(/^https/, "wss")
+      .replace(/^http/, "ws");
+    const params = new URLSearchParams({ namespace, token });
+    if (cluster) params.append("cluster", cluster);
+    if (container) params.append("container", container);
+    return `${wsBase}/api/k8s/pods/${encodeURIComponent(podName)}/exec?${params}`;
   },
 };
 

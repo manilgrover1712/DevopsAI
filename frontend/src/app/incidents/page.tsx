@@ -6,6 +6,19 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { incidentsApi } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import { PageLayout } from "@/components/PageLayout";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { EmptyState } from "@/components/EmptyState";
+import { StatCard } from "@/components/ui/StatCard";
+import { FilterPill } from "@/components/ui/FilterPill";
+import { Drawer } from "@/components/ui/Drawer";
+import { FormField } from "@/components/ui/FormField";
+import {
+  severityBadgeClass,
+  severityBadgeVariant,
+  severityBarClass,
+  severityDotClass,
+  incidentStatusBadgeClass,
+} from "@/lib/severity";
 import {
   Plus, AlertTriangle, Sparkles, X, Loader2, Search,
   Clock, CheckCircle2, Trash2, RefreshCw,
@@ -61,21 +74,6 @@ const STATUS_LABELS: Record<Status, string> = {
   resolved: "Resolved",
 };
 
-const SEV_STYLES: Record<Severity, { badge: string; bar: string; dot: string }> = {
-  critical: { badge: "badge-red",    bar: "bg-danger",   dot: "bg-danger" },
-  high:     { badge: "badge-orange", bar: "bg-corange",  dot: "bg-corange" },
-  medium:   { badge: "badge-yellow", bar: "bg-warning",  dot: "bg-warning" },
-  low:      { badge: "badge-green",  bar: "bg-success",  dot: "bg-success" },
-};
-
-const STAT_STYLES: Record<Status, string> = {
-  open:          "badge-red",
-  investigating: "badge-yellow",
-  identified:    "badge-blue",
-  monitoring:    "badge-purple",
-  resolved:      "badge-green",
-};
-
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function timeAgo(iso: string) {
   const diff = Date.now() - new Date(iso).getTime();
@@ -95,50 +93,6 @@ function duration(start: string, end?: string | null) {
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h ${m % 60}m`;
   return `${Math.floor(h / 24)}d ${h % 24}h`;
-}
-
-// ─── Skeleton ─────────────────────────────────────────────────────────────────
-function StatSkeleton() {
-  return (
-    <div className="rounded-xl bg-dark-900/50 border border-dark-700/30 p-4 flex items-center gap-3 animate-pulse">
-      <div className="w-10 h-10 rounded-lg bg-dark-700/50" />
-      <div className="flex-1">
-        <div className="h-3 w-24 bg-dark-700/50 rounded mb-2" />
-        <div className="h-6 w-12 bg-dark-700/50 rounded" />
-      </div>
-    </div>
-  );
-}
-
-// ─── Confirm Dialog ───────────────────────────────────────────────────────────
-function ConfirmDialog({
-  open,
-  title,
-  message,
-  confirmLabel = "Confirm",
-  onCancel,
-  onConfirm,
-}: {
-  open: boolean;
-  title: string;
-  message: string;
-  confirmLabel?: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  if (!open) return null;
-  return (
-    <div className="modal-overlay" onClick={onCancel}>
-      <div className="card w-full max-w-sm" onClick={e => e.stopPropagation()}>
-        <h3 className="section-title mb-2">{title}</h3>
-        <p className="text-sm text-dark-400 mb-5">{message}</p>
-        <div className="flex gap-2 justify-end">
-          <button onClick={onCancel} className="btn-secondary text-sm !py-2 !px-4">Cancel</button>
-          <button onClick={onConfirm} className="btn-danger text-sm !py-2 !px-4">{confirmLabel}</button>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 // ─── Status workflow strip ────────────────────────────────────────────────────
@@ -281,58 +235,65 @@ function IncidentDetail({
   };
 
   return (
-    <>
-      {/* Overlay */}
-      <div className="fixed inset-0 bg-black/40 z-30" onClick={onClose} />
-
-      {/* Panel */}
-      <div className="fixed right-0 top-0 h-full w-full md:w-[52%] lg:w-[48%] bg-dark-900 border-l border-dark-700/60 shadow-2xl z-40 flex flex-col overflow-hidden">
-
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 p-5 border-b border-dark-700/50 flex-shrink-0">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap mb-2">
-              <span className={`badge ${SEV_STYLES[incident.severity].badge}`}>{incident.severity}</span>
-              <span className="text-[11px] text-dark-500">{timeAgo(incident.created_at)}</span>
-              {incident.resolved_at && (
-                <span className="text-[11px] text-success flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" /> resolved in {duration(incident.created_at, incident.resolved_at)}
-                </span>
-              )}
-            </div>
-            {editingTitle ? (
-              <input
-                ref={titleInputRef}
-                className="input text-sm font-semibold !py-1 !px-2"
-                value={titleDraft}
-                onChange={e => setTitleDraft(e.target.value)}
-                onBlur={handleTitleSave}
-                onKeyDown={e => {
-                  if (e.key === "Enter") handleTitleSave();
-                  if (e.key === "Escape") handleTitleCancel();
-                }}
-              />
-            ) : (
-              <h2
-                className="text-sm font-semibold text-dark-100 leading-snug cursor-text hover:text-white transition-colors group flex items-start gap-1.5 min-w-0"
-                onClick={handleTitleEdit}
-                title="Click to edit title"
-              >
-                <span className="break-words min-w-0">{incident.title}</span>
-                <Pencil className="w-3 h-3 text-dark-600 opacity-0 group-hover:opacity-100 flex-shrink-0 mt-0.5" />
-              </h2>
-            )}
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-dark-500 hover:text-dark-200 rounded-lg hover:bg-dark-700/30 flex-shrink-0 mt-0.5"
+    <Drawer
+      open
+      onClose={onClose}
+      width="lg"
+      title={
+        editingTitle ? (
+          <input
+            ref={titleInputRef}
+            className="input text-sm font-semibold !py-1 !px-2"
+            value={titleDraft}
+            onChange={e => setTitleDraft(e.target.value)}
+            onBlur={handleTitleSave}
+            onKeyDown={e => {
+              if (e.key === "Enter") handleTitleSave();
+              if (e.key === "Escape") handleTitleCancel();
+            }}
+          />
+        ) : (
+          <span
+            className="cursor-text hover:text-white transition-colors group inline-flex items-start gap-1.5 min-w-0"
+            onClick={handleTitleEdit}
+            title="Click to edit title"
           >
-            <X className="w-4 h-4" />
+            <span className="break-words whitespace-normal min-w-0">{incident.title}</span>
+            <Pencil className="w-3 h-3 text-dark-600 opacity-0 group-hover:opacity-100 flex-shrink-0 mt-0.5" />
+          </span>
+        )
+      }
+      subtitle={
+        <span className="inline-flex items-center gap-2 flex-wrap">
+          <span className={severityBadgeClass(incident.severity)}>{incident.severity}</span>
+          <span className="text-[11px] text-dark-500">{timeAgo(incident.created_at)}</span>
+          {incident.resolved_at && (
+            <span className="text-[11px] text-success inline-flex items-center gap-1">
+              <CheckCircle2 className="w-3 h-3" /> resolved in {duration(incident.created_at, incident.resolved_at)}
+            </span>
+          )}
+        </span>
+      }
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={() => router.push(`/chat?q=${encodeURIComponent(`Help me investigate this incident: ${incident.title}`)}`)}
+            className="btn-secondary text-xs flex items-center gap-1.5 !py-2 !px-3"
+          >
+            <MessageSquare className="w-3.5 h-3.5" /> Ask AI about this &rarr;
           </button>
-        </div>
-
-        {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          <button
+            type="button"
+            onClick={() => setDeleteOpen(true)}
+            className="btn-danger text-xs flex items-center gap-1.5 !py-2 !px-3"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Delete
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-6">
 
           {/* Status workflow */}
           <div>
@@ -349,7 +310,6 @@ function IncidentDetail({
             <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-2">Severity</p>
             <div className="flex gap-1.5 flex-wrap">
               {(["critical", "high", "medium", "low"] as Severity[]).map((s) => {
-                const st = SEV_STYLES[s];
                 const isActive = incident.severity === s;
                 return (
                   <button
@@ -360,11 +320,11 @@ function IncidentDetail({
                     className={cn(
                       "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all",
                       isActive
-                        ? st.badge
+                        ? severityBadgeVariant(s)
                         : "bg-dark-900/40 border-dark-700/40 text-dark-500 hover:border-dark-600 hover:text-dark-300"
                     )}
                   >
-                    <span className={cn("w-2 h-2 rounded-full flex-shrink-0", st.dot)} />
+                    <span className={cn("w-2 h-2 rounded-full flex-shrink-0", severityDotClass(s))} />
                     {s.charAt(0).toUpperCase() + s.slice(1)}
                   </button>
                 );
@@ -502,33 +462,16 @@ function IncidentDetail({
           </div>
         </div>
 
-        {/* Footer action bar */}
-        <div className="flex items-center justify-between gap-2 p-4 border-t border-dark-700/50 flex-shrink-0">
-          <button
-            type="button"
-            onClick={() => router.push(`/chat?q=${encodeURIComponent(`Help me investigate this incident: ${incident.title}`)}`)}
-            className="btn-secondary text-xs flex items-center gap-1.5 !py-2 !px-3"
-          >
-            <MessageSquare className="w-3.5 h-3.5" /> Ask AI about this &rarr;
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeleteOpen(true)}
-            className="btn-danger text-xs flex items-center gap-1.5 !py-2 !px-3"
-          >
-            <Trash2 className="w-3.5 h-3.5" /> Delete
-          </button>
-          <ConfirmDialog
-            open={deleteOpen}
-            title="Delete incident?"
-            message="This removes the incident and its AI analysis permanently."
-            confirmLabel="Delete"
-            onCancel={() => setDeleteOpen(false)}
-            onConfirm={() => { setDeleteOpen(false); onDelete(); }}
-          />
-        </div>
-      </div>
-    </>
+        <ConfirmDialog
+          open={deleteOpen}
+          destructive
+          title="Delete incident?"
+          message="This removes the incident and its AI analysis permanently."
+          confirmLabel="Delete"
+          onCancel={() => setDeleteOpen(false)}
+          onConfirm={() => { setDeleteOpen(false); onDelete(); }}
+        />
+    </Drawer>
   );
 }
 
@@ -568,8 +511,7 @@ function CreateIncidentModal({
           </button>
         </div>
         <div className="space-y-4">
-          <div>
-            <label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Title *</label>
+          <FormField label="Title" required>
             <input
               className="input"
               placeholder="Brief description of what's happening"
@@ -578,17 +520,16 @@ function CreateIncidentModal({
               onKeyDown={e => e.key === "Enter" && form.title.trim() && !createMutation.isPending && createMutation.mutate()}
               autoFocus
             />
-          </div>
-          <div>
-            <label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-1.5">Description</label>
+          </FormField>
+          <FormField label="Description">
             <textarea
               className="input h-32 resize-none font-mono text-xs leading-relaxed"
               value={form.description}
               onChange={e => setForm({ ...form, description: e.target.value })}
             />
-          </div>
+          </FormField>
           <div>
-            <label className="block text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-2">Severity</label>
+            <label className="block text-xs font-medium text-dark-300 mb-2">Severity</label>
             <div className="grid grid-cols-4 gap-2">
               {(["critical", "high", "medium", "low"] as Severity[]).map((s) => (
                 <button
@@ -598,7 +539,7 @@ function CreateIncidentModal({
                   className={cn(
                     "py-2.5 rounded-xl text-xs font-semibold border capitalize transition-all",
                     form.severity === s
-                      ? SEV_STYLES[s].badge + " scale-[0.97]"
+                      ? severityBadgeVariant(s) + " scale-[0.97]"
                       : "bg-dark-900/40 border-dark-700/40 text-dark-400 hover:border-dark-600 hover:text-dark-200"
                   )}
                 >
@@ -730,37 +671,6 @@ export default function IncidentsPage() {
   const mttrDisplay =
     metrics.avg_mttr_hours > 0 ? `${Math.round(metrics.avg_mttr_hours)}h` : "N/A";
 
-  const statCards = [
-    {
-      label: "Total Incidents",
-      value: isLoading ? null : metrics.total,
-      icon: AlertCircle,
-      color: "text-cpurple",
-      iconBg: "bg-cpurple/10",
-    },
-    {
-      label: "Open Incidents",
-      value: isLoading ? null : metrics.open,
-      icon: Clock,
-      color: metrics.open > 0 ? "text-corange" : "text-success",
-      iconBg: metrics.open > 0 ? "bg-corange/10" : "bg-success/10",
-    },
-    {
-      label: "Critical Open",
-      value: isLoading ? null : metrics.critical_open,
-      icon: Flame,
-      color: metrics.critical_open > 0 ? "text-danger" : "text-dark-400",
-      iconBg: metrics.critical_open > 0 ? "bg-danger/10" : "bg-dark-700/20",
-    },
-    {
-      label: "Avg MTTR",
-      value: isLoading ? null : mttrDisplay,
-      icon: Timer,
-      color: "text-info",
-      iconBg: "bg-info/10",
-    },
-  ];
-
   const severityPills: Array<Severity | "all"> = ["all", "critical", "high", "medium", "low"];
   const statusPills: Array<Status | "all"> = [
     "all", "open", "investigating", "identified", "monitoring", "resolved",
@@ -787,33 +697,22 @@ export default function IncidentsPage() {
 
         {/* Zone 1 — Stats bar */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-          {statCards.map(s =>
-            isLoading ? (
-              <StatSkeleton key={s.label} />
-            ) : (
-              <div
-                key={s.label}
-                className="rounded-xl bg-dark-900/50 border border-dark-700/30 p-4 flex items-center gap-3"
-              >
-                <div
-                  className={cn(
-                    "w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0",
-                    s.iconBg
-                  )}
-                >
-                  <s.icon className={cn("w-5 h-5", s.color)} />
-                </div>
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium">
-                    {s.label}
-                  </p>
-                  <p className={cn("text-2xl font-bold mt-0.5", s.color)}>
-                    {s.value ?? "—"}
-                  </p>
-                </div>
-              </div>
-            )
-          )}
+          <StatCard label="Total Incidents" value={metrics.total} icon={AlertCircle} tone="primary" loading={isLoading} />
+          <StatCard
+            label="Open Incidents"
+            value={metrics.open}
+            icon={Clock}
+            tone={metrics.open > 0 ? "warning" : "success"}
+            loading={isLoading}
+          />
+          <StatCard
+            label="Critical Open"
+            value={metrics.critical_open}
+            icon={Flame}
+            tone={metrics.critical_open > 0 ? "danger" : "neutral"}
+            loading={isLoading}
+          />
+          <StatCard label="Avg MTTR" value={mttrDisplay} icon={Timer} tone="info" loading={isLoading} />
         </div>
 
         {/* Zone 2 — Filter bar */}
@@ -835,37 +734,24 @@ export default function IncidentsPage() {
             </span>
           </div>
           {/* Severity + status pills */}
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             {severityPills.map(pill => (
-              <button
+              <FilterPill
                 key={pill}
-                type="button"
+                label={pill === "all" ? "All" : pill.charAt(0).toUpperCase() + pill.slice(1)}
+                tone={pill === "all" ? undefined : pill}
+                active={severityFilter === pill}
                 onClick={() => setSeverityFilter(pill)}
-                className={cn(
-                  "px-3 py-1 rounded-full text-xs font-medium border transition-all capitalize",
-                  severityFilter === pill
-                    ? "bg-primary-600/20 border-primary-500/40 text-primary-300"
-                    : "bg-dark-900/40 border-dark-700/40 text-dark-500 hover:border-dark-600 hover:text-dark-300"
-                )}
-              >
-                {pill === "all" ? "All" : pill}
-              </button>
+              />
             ))}
             <span className="text-dark-700 mx-1 select-none">|</span>
             {statusPills.map(pill => (
-              <button
+              <FilterPill
                 key={pill}
-                type="button"
+                label={pill === "all" ? "All" : STATUS_LABELS[pill as Status]}
+                active={statusFilter === pill}
                 onClick={() => setStatusFilter(pill)}
-                className={cn(
-                  "px-3 py-1 rounded-full text-xs font-medium border transition-all capitalize",
-                  statusFilter === pill
-                    ? "bg-primary-600/20 border-primary-500/40 text-primary-300"
-                    : "bg-dark-900/40 border-dark-700/40 text-dark-500 hover:border-dark-600 hover:text-dark-300"
-                )}
-              >
-                {pill === "all" ? "All" : pill}
-              </button>
+              />
             ))}
             {(search || severityFilter !== "all" || statusFilter !== "all") && (
               <button
@@ -905,27 +791,24 @@ export default function IncidentsPage() {
             ))}
           </div>
         ) : !filtered.length ? (
-          <div className="card empty-state !py-16">
-            <AlertTriangle className="empty-icon" />
-            <p className="empty-text">
-              {(incidents?.length ?? 0) > 0
-                ? "No incidents match your filters"
-                : "No incidents yet"}
-            </p>
-            {!(incidents?.length) && (
-              <p className="empty-hint">Create one manually or run a Kubernetes scan</p>
-            )}
-            <button
-              onClick={() => setShowCreate(true)}
-              className="btn-primary mt-4 flex items-center gap-2 text-sm"
-            >
-              <Plus className="w-4 h-4" /> New Incident
-            </button>
+          <div className="card">
+            <EmptyState
+              icon={AlertTriangle}
+              title={(incidents?.length ?? 0) > 0 ? "No incidents match your filters" : "No incidents yet"}
+              description={!(incidents?.length) ? "Create one manually or run a Kubernetes scan" : undefined}
+              action={
+                <button
+                  onClick={() => setShowCreate(true)}
+                  className="btn-primary flex items-center gap-2 text-sm"
+                >
+                  <Plus className="w-4 h-4" /> New Incident
+                </button>
+              }
+            />
           </div>
         ) : (
           <div className="space-y-2">
             {filtered.map(inc => {
-              const sev = SEV_STYLES[inc.severity] ?? SEV_STYLES.medium;
               const isSelected = selectedId === inc.id;
               return (
                 <div
@@ -945,7 +828,7 @@ export default function IncidentsPage() {
                   )}
                 >
                   {/* Left severity color bar */}
-                  <div className={cn("absolute left-0 top-0 bottom-0 w-1 rounded-l-xl", sev.bar)} />
+                  <div className={cn("absolute left-0 top-0 bottom-0 w-1 rounded-l-xl", severityBarClass(inc.severity))} />
 
                   {/* Content */}
                   <div className="flex-1 min-w-0 pl-2">
@@ -975,10 +858,8 @@ export default function IncidentsPage() {
 
                   {/* Right badges */}
                   <div className="flex flex-col items-end gap-1.5 flex-shrink-0 ml-2">
-                    <span className={`badge ${sev.badge}`}>{inc.severity}</span>
-                    <span className={`badge ${STAT_STYLES[inc.status] ?? "badge-gray"}`}>
-                      {inc.status}
-                    </span>
+                    <span className={severityBadgeClass(inc.severity)}>{inc.severity}</span>
+                    <span className={incidentStatusBadgeClass(inc.status)}>{inc.status}</span>
                   </div>
                 </div>
               );
