@@ -25,8 +25,27 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
   const wsRef = useRef<WebSocket | null>(null);
   const [container, setContainer] = useState<string>(pod.containers?.[0]?.name ?? "");
   const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
 
   const containers = pod.containers ?? [];
+
+  function closeMessage(code: number): string | null {
+    switch (code) {
+      case 1000:
+        return null; // clean exit — backend already printed any message
+      case 4001:
+        return "Authentication failed — refresh the page to sign in again.";
+      case 4002:
+        return "Could not open shell — the pod isn't running.";
+      case 4003:
+        return "Exec failed — the container may not have /bin/sh.";
+      case 1006:
+        return "Connection lost — backend unreachable.";
+      default:
+        return `Session closed (code ${code}).`;
+    }
+  }
 
   function connect(containerName: string) {
     // Tear down any existing session
@@ -39,11 +58,14 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
     const url = k8sApi.podExecWsUrl(pod.name, namespace, cluster, containerName || undefined);
     const ws = new WebSocket(url);
     wsRef.current = ws;
+    setConnecting(true);
+    setStatusNote(null);
 
     term.write("\r\n\x1b[90mConnecting to " + pod.name + "…\x1b[0m\r\n");
 
     ws.onopen = () => {
       setConnected(true);
+      setConnecting(false);
       term.write("\r\x1b[K"); // clear the connecting line
     };
 
@@ -56,18 +78,22 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
     ws.onerror = () => {
       term.write("\r\n\x1b[31mWebSocket error — is the backend running?\x1b[0m\r\n");
       setConnected(false);
+      setConnecting(false);
     };
 
     ws.onclose = (e) => {
+      // Ignore close events from a socket we already replaced via Reconnect
+      if (wsRef.current !== ws) return;
       setConnected(false);
-      if (e.code !== 1000) {
-        term.write(`\r\n\x1b[33m[Session closed — code ${e.code}]\x1b[0m\r\n`);
+      setConnecting(false);
+      const msg = closeMessage(e.code);
+      if (msg) {
+        term.write(`\r\n\x1b[33m${msg}\x1b[0m\r\n`);
+        setStatusNote(msg);
+      } else {
+        setStatusNote("Session ended");
       }
     };
-
-    term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(data);
-    });
   }
 
   useEffect(() => {
@@ -79,14 +105,8 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
 
       if (!termRef.current) return;
 
-      // Inject xterm CSS once if not already present
+      // Inject xterm CSS once if not already present (inlined to avoid bundler path issues)
       if (!document.getElementById("xterm-css")) {
-        const link = document.createElement("link");
-        link.id = "xterm-css";
-        link.rel = "stylesheet";
-        link.href = "/_next/static/xterm.css";
-        // Fallback: load directly from node_modules path via Next.js static serving
-        // We inline the essential rules instead to avoid path issues
         const style = document.createElement("style");
         style.id = "xterm-css";
         style.textContent = `
@@ -140,6 +160,14 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
 
       termInstance.current = term;
 
+      // Register the keystroke handler ONCE — registering inside connect() stacked a
+      // listener per reconnect, duplicating every keypress. Route through wsRef so
+      // it always targets the current socket.
+      term.onData((data) => {
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(data);
+      });
+
       // Resize observer
       const observer = new ResizeObserver(() => {
         try { fitAddon.fit(); } catch { /* ignore */ }
@@ -177,7 +205,16 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
         <div className="flex items-center gap-3">
           <TerminalIcon className="w-4 h-4 text-primary-400" />
           <span className="text-sm font-mono text-dark-100">{pod.name}</span>
-          <span className={cn("w-2 h-2 rounded-full", connected ? "bg-success" : "bg-danger animate-pulse")} />
+          <span
+            className={cn(
+              "w-2 h-2 rounded-full",
+              connected ? "bg-success" : connecting ? "bg-warning animate-pulse" : "bg-danger"
+            )}
+          />
+          {!connected && statusNote && (
+            <span className="badge badge-yellow !text-[10px]">Disconnected — {statusNote}</span>
+          )}
+          {connecting && <span className="text-[11px] text-dark-500">connecting…</span>}
 
           {containers.length > 1 && (
             <div className="relative flex items-center">
@@ -198,9 +235,10 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
         <div className="flex items-center gap-2">
           <button
             onClick={handleReconnect}
-            className="btn-secondary !py-1 !px-2.5 text-xs flex items-center gap-1.5"
+            disabled={connecting}
+            className="btn-secondary !py-1 !px-2.5 text-xs flex items-center gap-1.5 disabled:opacity-50"
           >
-            <RefreshCw className="w-3 h-3" /> Reconnect
+            <RefreshCw className={cn("w-3 h-3", connecting && "animate-spin")} /> Reconnect
           </button>
           <button
             onClick={onClose}
