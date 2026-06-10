@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { cn } from "@/lib/utils";
+import { statusBadgeClass } from "@/lib/severity";
 import yaml from "js-yaml";
 
 // Shell panel: SSR-isolated (xterm accesses window/document)
@@ -262,14 +263,9 @@ const DETAIL_TABS: { id: DetailTab; label: string }[] = [
 ];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+// Shared status→badge logic lives in lib/severity; this keeps the variant-only shape used throughout this page.
 function getStatusStyle(status: string) {
-  if (["Running", "Succeeded", "Available", "Ready", "Active"].some((s) => status.includes(s)))
-    return "badge-green";
-  if (["CrashLoopBackOff", "OOMKilled", "Error", "Failed", "NotReady"].some((s) => status.includes(s)))
-    return "badge-red";
-  if (["Pending", "Progressing"].some((s) => status.includes(s))) return "badge-yellow";
-  if (["ImagePullBackOff", "ErrImagePull"].some((s) => status.includes(s))) return "badge-orange";
-  return "badge-gray";
+  return statusBadgeClass(status).replace(/^badge /, "");
 }
 
 function timeAgo(iso: string) {
@@ -368,7 +364,12 @@ function PodDetailPanel({
         </div>
         <div className="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">
           {onShell && (
-            <button onClick={onShell} className="btn-secondary text-xs !py-1 !px-2 flex items-center gap-1" title="Open shell">
+            <button
+              onClick={onShell}
+              disabled={pod.status !== "Running"}
+              className="btn-secondary text-xs !py-1 !px-2 flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+              title={pod.status === "Running" ? "Open shell" : `Shell requires a Running pod (current: ${pod.status})`}
+            >
               <Terminal className="w-3 h-3" /> Shell
             </button>
           )}
@@ -1218,8 +1219,7 @@ function YamlEditorModal({
           </div>
         ) : (
           <textarea
-            className="input w-full font-mono text-xs leading-relaxed flex-1 resize-none"
-            style={{ minHeight: "400px" }}
+            className="input w-full font-mono text-xs leading-relaxed flex-1 resize-none min-h-[400px]"
             value={content}
             onChange={(e) => setContent(e.target.value)}
             readOnly={isPod}
@@ -1292,7 +1292,7 @@ function ConfigMapDetailPanel({
         ))}
       </div>
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {isLoading && <div className="flex items-center gap-2 text-dark-500 text-xs py-8 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Loading...</div>}
+        {isLoading && <TableRowsSkeleton rows={4} />}
 
         {!isLoading && activeTab === "data" && (
           !Object.keys(desc?.data ?? {}).length ? (
@@ -1391,7 +1391,7 @@ function DeploymentDetailPanel({
         ))}
       </div>
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {isLoading && <div className="flex items-center gap-2 text-dark-500 text-xs py-8 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Loading...</div>}
+        {isLoading && <TableRowsSkeleton rows={4} />}
 
         {!isLoading && activeTab === "overview" && desc && (
           <>
@@ -1520,7 +1520,7 @@ function ServiceDetailPanel({
         ))}
       </div>
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {isLoading && <div className="flex items-center gap-2 text-dark-500 text-xs py-8 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Loading...</div>}
+        {isLoading && <TableRowsSkeleton rows={4} />}
 
         {!isLoading && activeTab === "overview" && desc && (
           <>
@@ -1648,7 +1648,7 @@ function IngressDetailPanel({
         ))}
       </div>
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {isLoading && <div className="flex items-center gap-2 text-dark-500 text-xs py-8 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Loading...</div>}
+        {isLoading && <TableRowsSkeleton rows={4} />}
 
         {!isLoading && activeTab === "rules" && (
           !desc?.rules.length ? (
