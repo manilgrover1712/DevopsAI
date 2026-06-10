@@ -58,6 +58,16 @@ export default function ChatPage() {
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+
+  // Prefill from ?q= (used by "Ask AI" links on incidents/search). window.location
+  // instead of useSearchParams keeps this page statically exportable without Suspense.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (q) {
+      setInput(q);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
   const [sending, setSending] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);

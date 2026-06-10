@@ -17,11 +17,14 @@ import {
   Moon,
   LogOut,
   ArrowRight,
+  Sparkles,
+  Loader2,
 } from "lucide-react";
 import { usePaletteStore } from "@/stores/ui";
 import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
 import { hasFeature } from "@/lib/permissions";
+import { searchApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 interface Command {
@@ -43,6 +46,31 @@ export function CommandPalette() {
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  // Semantic knowledge search (debounced) — hits the /search endpoint when the
+  // query is long enough, surfacing indexed chat/log knowledge below nav commands.
+  const [searchResults, setSearchResults] = useState<string[]>([]);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const q = query.trim();
+    if (!open || q.length < 3) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const t = setTimeout(async () => {
+      try {
+        const { data } = await searchApi.search(q, 4);
+        setSearchResults(data.results ?? []);
+      } catch {
+        setSearchResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [query, open]);
 
   // Build command list based on user permissions
   const commands = useMemo<Command[]>(() => {
@@ -99,18 +127,40 @@ export function CommandPalette() {
     );
   }, [commands, query]);
 
+  // Knowledge results from semantic search + an "Ask AI" escape hatch
+  const searchCommands = useMemo<Command[]>(() => {
+    const q = query.trim();
+    if (q.length < 3) return [];
+    const askAi = () => {
+      router.push(`/chat?q=${encodeURIComponent(q)}`);
+      closePalette();
+    };
+    const cmds: Command[] = searchResults.map((snippet, i) => ({
+      id: `search-${i}`,
+      label: snippet.length > 100 ? `${snippet.slice(0, 100)}…` : snippet,
+      group: "Knowledge",
+      icon: Sparkles,
+      action: askAi,
+    }));
+    if (hasFeature(user, "chat"))
+      cmds.push({ id: "ask-ai", label: `Ask AI: “${q}”`, group: "Knowledge", icon: MessageSquare, action: askAi });
+    return cmds;
+  }, [searchResults, query, user, router, closePalette]);
+
+  const allFiltered = useMemo(() => [...filtered, ...searchCommands], [filtered, searchCommands]);
+
   // Group results
   const grouped = useMemo(() => {
     const map = new Map<string, Command[]>();
-    for (const cmd of filtered) {
+    for (const cmd of allFiltered) {
       const g = map.get(cmd.group) ?? [];
       g.push(cmd);
       map.set(cmd.group, g);
     }
     return map;
-  }, [filtered]);
+  }, [allFiltered]);
 
-  const flatFiltered = filtered; // for keyboard nav
+  const flatFiltered = allFiltered; // for keyboard nav
 
   // Reset on open
   useEffect(() => {
@@ -180,7 +230,7 @@ export function CommandPalette() {
             type="text"
             value={query}
             onChange={(e) => { setQuery(e.target.value); setSelected(0); }}
-            placeholder="Search commands…"
+            placeholder="Search commands or your knowledge base…"
             className="flex-1 bg-transparent text-dark-100 placeholder-dark-500 outline-none text-sm"
           />
           <kbd className="text-[10px] bg-dark-700/60 border border-dark-600/40 px-1.5 py-0.5 rounded font-mono text-dark-400">Esc</kbd>
@@ -188,8 +238,15 @@ export function CommandPalette() {
 
         {/* Results */}
         <div ref={listRef} className="max-h-80 overflow-y-auto py-2">
-          {filtered.length === 0 ? (
-            <p className="text-center text-dark-500 text-sm py-8">No commands found</p>
+          {searching && (
+            <p className="flex items-center gap-2 text-dark-500 text-xs px-4 py-1.5">
+              <Loader2 className="w-3 h-3 animate-spin" /> Searching knowledge…
+            </p>
+          )}
+          {allFiltered.length === 0 ? (
+            <p className="text-center text-dark-500 text-sm py-8">
+              {searching ? "Searching…" : "No commands or results found"}
+            </p>
           ) : (
             Array.from(grouped.entries()).map(([group, items]) => (
               <div key={group}>
@@ -210,7 +267,7 @@ export function CommandPalette() {
                       )}
                     >
                       <Icon className={cn("w-4 h-4 flex-shrink-0", isSelected ? "text-primary-400" : "text-dark-500")} />
-                      <span className="flex-1">{cmd.label}</span>
+                      <span className="flex-1 truncate">{cmd.label}</span>
                       {isSelected && <ArrowRight className="w-3.5 h-3.5 text-primary-500/60 flex-shrink-0" />}
                     </button>
                   );

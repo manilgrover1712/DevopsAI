@@ -202,6 +202,14 @@ export const dashboardApi = {
   summary: () => api.get("/dashboard/summary"),
 };
 
+// Semantic search (ChromaDB-backed, per-user knowledge base)
+export const searchApi = {
+  search: (q: string, limit = 5) =>
+    api.get<{ query: string; results: string[]; count: number }>(
+      `/search?${new URLSearchParams({ q, limit: String(limit) })}`
+    ),
+};
+
 // Health
 export const healthApi = {
   get: () => api.get("/health"),
