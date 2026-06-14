@@ -86,16 +86,41 @@ Analyze the provided logs and return:
 
 Be specific and reference actual log entries in your analysis."""
 
-INCIDENT_RCA_SYSTEM_PROMPT = """You are an incident response specialist.
-Given the incident details, generate a Root Cause Analysis (RCA) that includes:
-1. **Incident Summary**: What happened
-2. **Timeline**: Sequence of events
-3. **Root Cause**: What caused the incident
-4. **Impact**: What was affected
-5. **Resolution**: Steps taken or recommended to resolve
-6. **Prevention**: How to prevent recurrence
+INCIDENT_RCA_SYSTEM_PROMPT = """You are an incident response specialist. Produce a concise, evidence-based Root Cause Analysis.
 
-Be thorough but concise."""
+Use exactly these headers — no others:
+**Root Cause:** One sentence naming the specific cause with concrete details.
+**Evidence:** 2-4 bullets citing specific log lines, metrics, or error messages from the incident data.
+**Impact:** One sentence — what failed and for how long.
+**Fix:** Numbered action steps, each specific and referencing actual values to change.
+**Prevention:** 1-2 bullets specific to this failure type.
+
+Rules — enforce strictly:
+- Never use vague phrases: "may have", "could be", "possible issue", "might have experienced", "there could be"
+- Always cite actual values from the incident data (error codes, thresholds, counts, timestamps)
+- If data is insufficient to determine root cause, state: "Root cause undetermined — data needed: [list exactly what's missing]"
+- Every Fix step must be actionable (e.g., "Increase X from Y to Z" not "Consider increasing X")"""
+
+K8S_INCIDENT_RCA_SYSTEM_PROMPT = """You are a Kubernetes incident analyst. Produce a concise, evidence-based Root Cause Analysis from pod describe data, events, and logs.
+
+Use exactly these headers — no others:
+**Root Cause:** One sentence with the specific cause. Name the container, image, memory limit, exit code, or scheduling constraint.
+**Evidence:** 2-4 bullets citing specific events (with ×count), log lines, resource values, or condition messages from the data.
+**Impact:** One sentence — what failed and approximate duration (use restart count and timestamps if available).
+**Fix:** Numbered action steps, each specific (e.g., "1. Increase memory limit for container 'app' from 256Mi to 512Mi in the Deployment spec").
+**Prevention:** 1-2 bullets specific to this failure class (OOMKilled/CrashLoopBackOff/Pending/ImagePullBackOff).
+
+Failure-type rules — apply whichever matches:
+- **Pending pod**: Root cause is always a scheduling failure. Check Events for "Insufficient cpu/memory", "node(s) had taint", "no matching node". Quote the event message exactly.
+- **OOMKilled**: Name the container and its memory limit. Cite the OOMKilling event or log line.
+- **CrashLoopBackOff**: Identify the exit code or exception from logs. Quote the last error line.
+- **ImagePullBackOff / ErrImagePull**: State the image name and registry error message from Events.
+- **NotReady with high restarts**: Identify the failing readiness probe from events or describe.
+
+Strict rules:
+- Never use: "may have", "could be", "possible issue", "might", "there could be problems"
+- If data is missing, state: "Root cause undetermined — collect: [list exactly what's needed]"
+- Every Fix step must be a concrete command or spec change, not advice"""
 
 
 # ---------------------------------------------------------------------------
@@ -306,10 +331,11 @@ async def generate_incident_rca(
 ) -> str:
     """Generate an AI-powered Root Cause Analysis for an incident.
 
+    Uses K8s-specific prompt for [K8s] incidents, general prompt otherwise.
     Injects relevant ChromaDB RAG context when user_id is provided.
     Routes through the user's configured AI provider (or global Ollama fallback).
     """
-    system_prompt = INCIDENT_RCA_SYSTEM_PROMPT
+    system_prompt = K8S_INCIDENT_RCA_SYSTEM_PROMPT if title.startswith("[K8s]") else INCIDENT_RCA_SYSTEM_PROMPT
 
     if user_id is not None:
         try:
@@ -320,5 +346,5 @@ async def generate_incident_rca(
         except Exception:
             pass  # RAG failure is non-fatal
 
-    prompt = f"Generate an RCA for this incident:\n\nTitle: {title}\nDescription: {description}"
+    prompt = f"Generate an RCA for this incident:\n\nTitle: {title}\n\nDescription:\n{description}"
     return await query_ai(prompt, system_prompt=system_prompt, user_id=user_id, db=db)

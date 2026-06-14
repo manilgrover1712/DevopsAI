@@ -30,9 +30,15 @@ class IncidentResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     resolved_at: Optional[datetime]
+    creator_username: Optional[str] = None
+    creator_email: Optional[str] = None
+    assigned_to_username: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AssignRequest(BaseModel):
+    user_id: Optional[int] = None
 
 
 class CommentCreate(BaseModel):
@@ -46,5 +52,6 @@ class CommentResponse(BaseModel):
     content: str
     comment_type: str
     created_at: datetime
+    author_username: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)

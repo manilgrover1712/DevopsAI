@@ -1,27 +1,30 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "react-hot-toast";
-import { useState } from "react";
-import { useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useThemeStore } from "@/stores/theme";
 import { useAuthStore } from "@/stores/auth";
-import { initSidebar } from "@/stores/ui";
-import { CommandPalette } from "@/components/CommandPalette";
+import { initSidebar, initDashboardLayout } from "@/stores/ui";
+
+const CommandPalette = dynamic(
+  () => import("@/components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
+  { ssr: false }
+);
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => new QueryClient());
-  const { initialize: initializeTheme } = useThemeStore();
-  const { initialize: initializeAuth } = useAuthStore();
 
   useEffect(() => {
-    initializeTheme();
-    initializeAuth();
+    useThemeStore.getState().initialize();
+    useAuthStore.getState().initialize();
     initSidebar();
-    if (typeof window !== "undefined" && localStorage.getItem("token")) {
+    initDashboardLayout();
+    if (localStorage.getItem("token")) {
       useAuthStore.getState().fetchUser();
     }
-  }, [initializeAuth, initializeTheme]);
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

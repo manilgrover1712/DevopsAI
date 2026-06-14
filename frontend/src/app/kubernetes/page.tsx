@@ -23,7 +23,7 @@ import yaml from "js-yaml";
 const PodShellPanel = dynamic(() => import("./PodShellPanel"), { ssr: false });
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-type TabId = "pods" | "deployments" | "services" | "statefulsets" | "daemonsets" | "ingresses" | "nodes" | "configmaps";
+type TabId = "pods" | "deployments" | "services" | "statefulsets" | "daemonsets" | "ingresses" | "nodes" | "configmaps" | "topology";
 type DetailTab = "info" | "events" | "logs";
 
 interface K8sNode {
@@ -243,6 +243,9 @@ interface IngressDescribe {
 interface Deployment { name: string; namespace: string; ready: string; replicas: number; available: number; age: string; status: string; }
 interface Service { name: string; namespace: string; type: string; cluster_ip?: string; ports: string; age: string; }
 interface Ingress { name: string; namespace: string; hosts: string; age: string; status: string; }
+interface TopologyNode { id: string; kind: string; name: string; namespace: string; status: string; detail: string; }
+interface TopologyEdge { source: string; target: string; style: string; }
+interface DeploymentTopology { nodes: TopologyNode[]; edges: TopologyEdge[]; }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const TABS: { id: TabId; label: string; icon: typeof Box }[] = [
@@ -254,6 +257,7 @@ const TABS: { id: TabId; label: string; icon: typeof Box }[] = [
   { id: "ingresses", label: "Ingress", icon: Route },
   { id: "configmaps", label: "ConfigMaps", icon: FileText },
   { id: "nodes", label: "Nodes", icon: Cpu },
+  { id: "topology", label: "Topology", icon: Globe },
 ];
 
 const DETAIL_TABS: { id: DetailTab; label: string }[] = [
@@ -1342,19 +1346,120 @@ function ConfigMapDetailPanel({
 }
 
 // ─── Deployment Detail Panel ──────────────────────────────────────────────────
-type DepTab = "overview" | "pods" | "events";
+type DepTab = "overview" | "pods" | "topology" | "events";
+
+// ─── Topology SVG renderer ────────────────────────────────────────────────────
+function TopologyMap({ topo, onPodClick }: { topo: DeploymentTopology; onPodClick?: (name: string) => void }) {
+  // Lane assignment: Ingress(0) → Service(1) → Deployment/ConfigMap(2) → Pod(3)
+  const laneX: Record<string, number> = { Ingress: 60, Service: 200, Deployment: 340, ConfigMap: 340, Pod: 490 };
+  const kindColor: Record<string, string> = {
+    Deployment: "#7c3aed", Pod: "#0891b2", Service: "#059669", ConfigMap: "#b45309", Ingress: "#be185d",
+  };
+  const statusDot: Record<string, string> = {
+    healthy: "#22c55e", degraded: "#ef4444", pending: "#f59e0b", unknown: "#6b7280",
+  };
+
+  // Group nodes by kind, assign Y positions within each lane
+  const byLane: Record<string, TopologyNode[]> = {};
+  for (const n of topo.nodes) {
+    const lane = n.kind in laneX ? n.kind : "Pod";
+    (byLane[lane] = byLane[lane] ?? []).push(n);
+  }
+
+  const NODE_H = 56, GAP = 12, PAD_TOP = 20;
+  const posById: Record<string, { x: number; y: number }> = {};
+
+  // Sort lanes so ConfigMap nodes stack below Deployment within same X
+  const laneOrder = ["Ingress", "Service", "Deployment", "ConfigMap", "Pod"];
+  let laneYCursors: Record<string, number> = {};
+  for (const lane of laneOrder) {
+    laneYCursors[lane] = PAD_TOP;
+  }
+  for (const lane of laneOrder) {
+    for (const n of (byLane[lane] ?? [])) {
+      posById[n.id] = { x: laneX[lane] ?? 340, y: laneYCursors[lane] };
+      laneYCursors[lane] += NODE_H + GAP;
+    }
+  }
+
+  const maxY = Math.max(PAD_TOP + NODE_H, ...Object.values(laneYCursors));
+  const svgH = Math.max(180, maxY + PAD_TOP);
+
+  return (
+    <svg viewBox={`0 0 620 ${svgH}`} className="w-full" style={{ minHeight: 160 }}>
+      {/* Edges */}
+      {topo.edges.map((e, i) => {
+        const s = posById[e.source];
+        const t = posById[e.target];
+        if (!s || !t) return null;
+        const sx = s.x + 130, sy = s.y + NODE_H / 2;
+        const tx = t.x, ty = t.y + NODE_H / 2;
+        const mx = (sx + tx) / 2;
+        return (
+          <path
+            key={i}
+            d={`M${sx},${sy} C${mx},${sy} ${mx},${ty} ${tx},${ty}`}
+            stroke={e.style === "dashed" ? "#4b5563" : "#6d28d9"}
+            strokeWidth="1.5"
+            strokeDasharray={e.style === "dashed" ? "4 3" : undefined}
+            fill="none"
+            opacity="0.7"
+          />
+        );
+      })}
+      {/* Nodes */}
+      {topo.nodes.map((n) => {
+        const pos = posById[n.id];
+        if (!pos) return null;
+        const color = kindColor[n.kind] ?? "#6b7280";
+        const dot = statusDot[n.status] ?? "#6b7280";
+        const isPod = n.kind === "Pod";
+        return (
+          <g
+            key={n.id}
+            transform={`translate(${pos.x},${pos.y})`}
+            style={{ cursor: isPod ? "pointer" : "default" }}
+            onClick={isPod ? () => onPodClick?.(n.name) : undefined}
+          >
+            <rect width="130" height={NODE_H} rx="8" fill="#1a1a2e" stroke={color} strokeWidth="1.5" strokeOpacity="0.6" />
+            {/* Kind badge */}
+            <rect x="8" y="8" width="114" height="16" rx="4" fill={color} fillOpacity="0.15" />
+            <text x="65" y="20" textAnchor="middle" fill={color} fontSize="9" fontWeight="600" fontFamily="ui-monospace,monospace">
+              {n.kind.toUpperCase()}
+            </text>
+            {/* Name */}
+            <text x="10" y="37" fill="#d1d5db" fontSize="10" fontFamily="ui-monospace,monospace" clipPath={`url(#clip-${n.id.replace(/\//g, "-")})`}>
+              {n.name.length > 17 ? n.name.slice(0, 15) + "…" : n.name}
+            </text>
+            {/* Status dot + detail */}
+            <circle cx="12" cy="49" r="3.5" fill={dot} />
+            <text x="20" y="52" fill="#9ca3af" fontSize="9" fontFamily="ui-monospace,monospace">
+              {(n.detail || n.status).slice(0, 18)}
+            </text>
+            {isPod && (
+              <text x="122" y="52" textAnchor="end" fill="#7c3aed" fontSize="9" fontFamily="ui-monospace,monospace">›</text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 function DeploymentDetailPanel({
   dep,
   cluster,
   namespace,
   onClose,
   onEdit,
+  onPodClick,
 }: {
   dep: Deployment;
   cluster: string;
   namespace: string;
   onClose: () => void;
   onEdit: () => void;
+  onPodClick?: (podName: string) => void;
 }) {
   const [activeTab, setActiveTab] = useState<DepTab>("overview");
 
@@ -1362,6 +1467,13 @@ function DeploymentDetailPanel({
     queryKey: ["k8sDepDescribe", dep.name, cluster, namespace],
     queryFn: () => k8sApi.describeDeployment(dep.name, cluster, namespace).then((r) => r.data as DeploymentDescribe),
     staleTime: 30000,
+  });
+
+  const { data: topo, isLoading: topoLoading } = useQuery({
+    queryKey: ["k8sDepTopology", dep.name, cluster, namespace],
+    queryFn: () => k8sApi.deploymentTopology(dep.name, cluster, namespace).then((r) => r.data as DeploymentTopology),
+    staleTime: 30000,
+    enabled: activeTab === "topology",
   });
 
   return (
@@ -1384,7 +1496,7 @@ function DeploymentDetailPanel({
         </div>
       </div>
       <div className="flex border-b border-dark-700/40 flex-shrink-0">
-        {(["overview", "pods", "events"] as DepTab[]).map((t) => (
+        {(["overview", "pods", "topology", "events"] as DepTab[]).map((t) => (
           <button key={t} onClick={() => setActiveTab(t)} className={cn("flex-1 py-2.5 text-xs font-medium transition-all border-b-2 capitalize", activeTab === t ? "text-primary-400 border-primary-500 bg-primary-600/5" : "text-dark-400 hover:text-dark-200 border-transparent")}>
             {t}
           </button>
@@ -1453,13 +1565,44 @@ function DeploymentDetailPanel({
                 <span>Pod</span><span>Status</span><span>Ready</span><span>Age</span>
               </div>
               {(desc?.pods ?? []).map((p) => (
-                <div key={p.name} className="grid grid-cols-[1fr_70px_50px_50px] gap-2 items-center py-2 px-1 rounded-lg hover:bg-dark-800/40">
-                  <span className="text-xs font-mono text-dark-100 truncate">{p.name}</span>
+                <button
+                  key={p.name}
+                  onClick={() => onPodClick?.(p.name)}
+                  className="w-full grid grid-cols-[1fr_70px_50px_50px] gap-2 items-center py-2 px-1 rounded-lg hover:bg-dark-800/40 text-left group"
+                >
+                  <span className="text-xs font-mono text-dark-100 truncate group-hover:text-primary-300 transition-colors">{p.name}</span>
                   <span className={`badge text-[10px] w-fit ${getStatusStyle(p.status)}`}>{p.status}</span>
                   <span className="text-xs text-dark-400">{p.ready}</span>
                   <span className="text-xs text-dark-500">{p.age}</span>
-                </div>
+                </button>
               ))}
+            </div>
+          )
+        )}
+
+        {activeTab === "topology" && (
+          topoLoading ? (
+            <TableRowsSkeleton rows={4} />
+          ) : !topo || !topo.nodes.length ? (
+            <div className="text-center py-10 text-dark-500 text-xs">
+              <Box className="w-8 h-8 mx-auto mb-2 opacity-30" />No topology data
+            </div>
+          ) : (
+            <div>
+              <p className="text-[10px] text-dark-500 mb-3">Click a pod node to open its detail panel.</p>
+              <div className="rounded-xl border border-dark-700/30 bg-dark-900/40 p-3 overflow-x-auto">
+                <TopologyMap topo={topo} onPodClick={onPodClick} />
+              </div>
+              <div className="flex flex-wrap gap-2 mt-3">
+                {[["Deployment", "#7c3aed"], ["Pod", "#0891b2"], ["Service", "#059669"], ["ConfigMap", "#b45309"], ["Ingress", "#be185d"]].map(([kind, color]) =>
+                  topo.nodes.some((n) => n.kind === kind) && (
+                    <span key={kind} className="flex items-center gap-1 text-[10px] text-dark-400">
+                      <span className="w-2 h-2 rounded-sm inline-block" style={{ background: color as string }} />
+                      {kind}
+                    </span>
+                  )
+                )}
+              </div>
             </div>
           )
         )}
@@ -1704,6 +1847,200 @@ function IngressDetailPanel({
   );
 }
 
+// ─── Cluster Topology Map ─────────────────────────────────────────────────────
+type TopoVT = { x: number; y: number; scale: number };
+
+function ClusterTopologyMap({
+  topo,
+  onDeploymentClick,
+}: {
+  topo: DeploymentTopology;
+  onDeploymentClick?: (name: string) => void;
+}) {
+  const [vt, setVt] = useState<TopoVT>({ x: 40, y: 40, scale: 1 });
+  const dragging = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
+
+  const LANE_KIND: Record<string, number> = {
+    Ingress: 0, Service: 1, Deployment: 2, StatefulSet: 2, DaemonSet: 2, Pods: 3, ConfigMap: 4,
+  };
+  const LANE_LABELS = ["Ingress", "Service", "Workload", "Pods", "Config"];
+  const LANE_X = [50, 260, 470, 680, 890];
+  const NODE_W = 160, NODE_H = 68, GAP_Y = 16, PAD_TOP = 48;
+
+  const kindColor: Record<string, string> = {
+    Deployment: "#7c3aed", StatefulSet: "#2563eb", DaemonSet: "#0891b2",
+    Service: "#059669", Ingress: "#be185d", Pods: "#6b7280", ConfigMap: "#b45309",
+  };
+  const statusDot: Record<string, string> = {
+    healthy: "#22c55e", degraded: "#ef4444", pending: "#f59e0b", unknown: "#6b7280",
+  };
+
+  const byLane: Record<number, TopologyNode[]> = {};
+  for (const n of topo.nodes) {
+    const lane = LANE_KIND[n.kind] ?? 2;
+    (byLane[lane] = byLane[lane] ?? []).push(n);
+  }
+
+  const posById: Record<string, { x: number; y: number }> = {};
+  const maxLaneSize = Math.max(1, ...Object.values(byLane).map((a) => a.length));
+
+  for (let lane = 0; lane <= 4; lane++) {
+    const laneNodes = byLane[lane] ?? [];
+    const totalH = laneNodes.length * NODE_H + Math.max(0, laneNodes.length - 1) * GAP_Y;
+    const startY = PAD_TOP + (maxLaneSize * (NODE_H + GAP_Y) - totalH) / 2;
+    laneNodes.forEach((n, i) => {
+      posById[n.id] = { x: LANE_X[lane], y: startY + i * (NODE_H + GAP_Y) };
+    });
+  }
+
+  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    setVt((v) => ({ ...v, scale: Math.max(0.25, Math.min(3, v.scale * factor)) }));
+  };
+  const handleMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+    dragging.current = { sx: e.clientX, sy: e.clientY, ox: vt.x, oy: vt.y };
+  };
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!dragging.current) return;
+    setVt((v) => ({
+      ...v,
+      x: dragging.current!.ox + (e.clientX - dragging.current!.sx),
+      y: dragging.current!.oy + (e.clientY - dragging.current!.sy),
+    }));
+  };
+  const stopDrag = () => { dragging.current = null; };
+
+  const activeLanes = new Set(topo.nodes.map((n) => LANE_KIND[n.kind] ?? 2));
+  const legendKinds = Object.entries(kindColor).filter(([kind]) => topo.nodes.some((n) => n.kind === kind));
+
+  return (
+    <div className="relative overflow-hidden rounded-xl" style={{ height: "calc(100vh - 340px)", minHeight: 420 }}>
+      {/* Legend */}
+      <div className="absolute top-2 left-2 z-10 flex flex-wrap gap-1.5 pointer-events-none">
+        {legendKinds.map(([kind, color]) => (
+          <span key={kind} className="flex items-center gap-1 text-[10px] text-dark-400 bg-dark-950/90 backdrop-blur px-1.5 py-0.5 rounded border border-dark-700/30">
+            <span className="w-2 h-2 rounded-sm inline-block flex-shrink-0" style={{ background: color }} />
+            {kind}
+          </span>
+        ))}
+      </div>
+      {/* Zoom controls */}
+      <div className="absolute top-2 right-2 z-10 flex gap-1">
+        {([["−", 0.8], ["+", 1.2], ["⊡", "reset"]] as [string, number | string][]).map(([label, action]) => (
+          <button
+            key={label}
+            onClick={() => {
+              if (action === "reset") setVt({ x: 40, y: 40, scale: 1 });
+              else setVt((v) => ({ ...v, scale: Math.max(0.25, Math.min(3, v.scale * (action as number))) }));
+            }}
+            className="w-6 h-6 text-xs rounded bg-dark-800/90 border border-dark-700/40 text-dark-300 hover:text-dark-100 hover:bg-dark-700/80 flex items-center justify-center backdrop-blur"
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {/* Canvas */}
+      <svg
+        className="w-full h-full cursor-grab active:cursor-grabbing select-none"
+        onWheel={handleWheel}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={stopDrag}
+        onMouseLeave={stopDrag}
+      >
+        <g transform={`translate(${vt.x},${vt.y}) scale(${vt.scale})`}>
+          {/* Lane column guides */}
+          {LANE_X.map((lx, li) =>
+            activeLanes.has(li) ? (
+              <g key={li}>
+                <rect x={lx - 8} y={PAD_TOP - 28} width={NODE_W + 16}
+                  height={maxLaneSize * (NODE_H + GAP_Y) + 28 + 24}
+                  rx="10" fill="#111827" fillOpacity="0.35" />
+                <text x={lx + NODE_W / 2} y={PAD_TOP - 12} textAnchor="middle"
+                  fill="#374151" fontSize="9" fontWeight="700" fontFamily="ui-monospace,monospace" letterSpacing="1.5">
+                  {LANE_LABELS[li].toUpperCase()}
+                </text>
+              </g>
+            ) : null
+          )}
+          {/* Edges */}
+          {topo.edges.map((edge, i) => {
+            const s = posById[edge.source];
+            const t = posById[edge.target];
+            if (!s || !t) return null;
+            const sx = s.x + NODE_W, sy = s.y + NODE_H / 2;
+            const tx = t.x, ty = t.y + NODE_H / 2;
+            const mx = (sx + tx) / 2;
+            return (
+              <path
+                key={i}
+                d={`M${sx},${sy} C${mx},${sy} ${mx},${ty} ${tx},${ty}`}
+                stroke={edge.style === "dashed" ? "#374151" : "#4c1d95"}
+                strokeWidth="1.5"
+                strokeDasharray={edge.style === "dashed" ? "5 3" : undefined}
+                fill="none"
+                opacity="0.65"
+              />
+            );
+          })}
+          {/* Nodes */}
+          {topo.nodes.map((n) => {
+            const pos = posById[n.id];
+            if (!pos) return null;
+            const color = kindColor[n.kind] ?? "#6b7280";
+            const dot = statusDot[n.status] ?? "#6b7280";
+            const isClickable = n.kind === "Deployment";
+            return (
+              <g
+                key={n.id}
+                transform={`translate(${pos.x},${pos.y})`}
+                style={{ cursor: isClickable ? "pointer" : "default" }}
+                onClick={isClickable ? (ev) => { ev.stopPropagation(); onDeploymentClick?.(n.name); } : undefined}
+              >
+                <rect width={NODE_W} height={NODE_H} rx="8"
+                  fill="#0d1117"
+                  stroke={color}
+                  strokeWidth={isClickable ? "1.5" : "1"}
+                  strokeOpacity={isClickable ? "0.75" : "0.4"}
+                />
+                {isClickable && (
+                  <rect width={NODE_W} height={NODE_H} rx="8" fill={color} fillOpacity="0.04" />
+                )}
+                {/* Kind pill */}
+                <rect x="8" y="8" width={NODE_W - 16} height="15" rx="4" fill={color} fillOpacity="0.18" />
+                <text x={NODE_W / 2} y="19.5" textAnchor="middle" fill={color}
+                  fontSize="8.5" fontWeight="700" fontFamily="ui-monospace,monospace" letterSpacing="0.5">
+                  {n.kind.toUpperCase()}
+                </text>
+                {/* Name */}
+                <text x="10" y="39" fill="#e5e7eb" fontSize="11" fontFamily="ui-monospace,monospace">
+                  {n.name.length > 17 ? n.name.slice(0, 15) + "…" : n.name}
+                </text>
+                {/* Status + detail */}
+                <circle cx="12" cy="55" r="3.5" fill={dot} />
+                <text x="20" y="58" fill="#9ca3af" fontSize="9" fontFamily="ui-monospace,monospace">
+                  {(n.detail || n.status).slice(0, 20)}
+                </text>
+                {isClickable && (
+                  <text x={NODE_W - 8} y="58" textAnchor="end" fill={color} fontSize="11" fontWeight="bold">›</text>
+                )}
+              </g>
+            );
+          })}
+        </g>
+      </svg>
+      {/* Empty state */}
+      {topo.nodes.length === 0 && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-dark-500 text-xs gap-2">
+          <Globe className="w-10 h-10 opacity-20" />
+          <p>No resources found in this namespace</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function KubernetesPage() {
   const user = useRequireFeature("kubernetes");
@@ -1766,7 +2103,8 @@ export default function KubernetesPage() {
   const { data: deployments, isLoading: loadingDeployments } = useQuery({
     queryKey: ["k8sDeployments", selectedContext, selectedNamespace],
     queryFn: () => k8sApi.deployments(selectedContext, selectedNamespace).then((r) => r.data),
-    enabled: !!selectedContext && activeTab === "deployments",
+    enabled: !!selectedContext && (activeTab === "deployments" || activeTab === "topology"),
+    staleTime: 30000,
   });
 
   const { data: services, isLoading: loadingServices } = useQuery({
@@ -1804,6 +2142,13 @@ export default function KubernetesPage() {
     queryKey: ["k8sNodes", selectedContext],
     queryFn: () => k8sApi.getNodes(selectedContext).then((r) => r.data as K8sNode[]),
     enabled: !!selectedContext && activeTab === "nodes",
+    staleTime: 30000,
+  });
+
+  const { data: clusterTopo, isLoading: loadingTopo } = useQuery({
+    queryKey: ["k8sClusterTopology", selectedContext, selectedNamespace],
+    queryFn: () => k8sApi.clusterTopology(selectedContext, selectedNamespace).then((r) => r.data as DeploymentTopology),
+    enabled: !!selectedContext && !!selectedNamespace && activeTab === "topology",
     staleTime: 30000,
   });
 
@@ -1902,7 +2247,8 @@ export default function KubernetesPage() {
     (activeTab === "daemonsets" && loadingDs) ||
     (activeTab === "ingresses" && loadingIngress) ||
     (activeTab === "configmaps" && loadingCMs) ||
-    (activeTab === "nodes" && loadingNodes);
+    (activeTab === "nodes" && loadingNodes) ||
+    (activeTab === "topology" && loadingTopo);
 
   const anyPanelOpen = !!(selectedPod || selectedNode || selectedDeployment || selectedService || selectedIngress || selectedConfigMap);
 
@@ -2278,6 +2624,22 @@ export default function KubernetesPage() {
               }}
               selectedRowIndex={(configMaps ?? []).findIndex((cm) => cm.name === selectedConfigMap?.name)}
             />
+          ) : activeTab === "topology" ? (
+            /* ── TOPOLOGY TAB ── */
+            clusterTopo ? (
+              <ClusterTopologyMap
+                topo={clusterTopo}
+                onDeploymentClick={(name) => {
+                  const dep = (deployments as Deployment[] ?? []).find((d) => d.name === name);
+                  if (dep) setSelectedDeployment(dep);
+                }}
+              />
+            ) : (
+              <div className="empty-state">
+                <Globe className="empty-icon" />
+                <p className="empty-text">No topology data available</p>
+              </div>
+            )
           ) : (
             /* ── NODES TAB ── */
             <div className="space-y-5">
@@ -2442,6 +2804,14 @@ export default function KubernetesPage() {
               namespace={selectedNamespace}
               onClose={() => setSelectedDeployment(null)}
               onEdit={() => setYamlEditor({ resourceType: "deployment", resourceName: selectedDeployment.name })}
+              onPodClick={(podName) => {
+                const pod = allPods.find((p) => p.name === podName);
+                if (pod) {
+                  setSelectedDeployment(null);
+                  setActiveTab("pods");
+                  setSelectedPod(pod);
+                }
+              }}
             />
           </div>
         )}

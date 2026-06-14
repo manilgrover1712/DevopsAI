@@ -87,6 +87,8 @@ export const authApi = {
   login: (data: { email: string; password: string }) =>
     api.post("/auth/login", data),
   me: () => api.get("/auth/me"),
+  changePassword: (data: { current_password: string; new_password: string }) =>
+    api.patch("/auth/password", data),
 };
 
 // Chat
@@ -195,6 +197,7 @@ export const incidentsApi = {
   listComments: (id: number) => api.get(`/incidents/${id}/comments`),
   addComment: (id: number, data: { content: string }) => api.post(`/incidents/${id}/comments`, data),
   getMetrics: () => api.get("/incidents/metrics"),
+  assign: (id: number, data: { user_id: number | null }) => api.post(`/incidents/${id}/assign`, data),
 };
 
 // Dashboard
@@ -314,6 +317,16 @@ export const k8sApi = {
     if (cluster) params.append("cluster", cluster);
     return api.get(`/k8s/deployments/${encodeURIComponent(name)}/describe?${params}`);
   },
+  deploymentTopology: (name: string, cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.get(`/k8s/deployments/${encodeURIComponent(name)}/topology?${params}`);
+  },
+  clusterTopology: (cluster?: string, namespace = "default") => {
+    const params = new URLSearchParams({ namespace });
+    if (cluster) params.append("cluster", cluster);
+    return api.get(`/k8s/topology?${params}`);
+  },
   describeService: (name: string, cluster?: string, namespace = "default") => {
     const params = new URLSearchParams({ namespace });
     if (cluster) params.append("cluster", cluster);
@@ -381,27 +394,60 @@ export const awsApi = {
 
 // Cost (AWS Cost Explorer + reports)
 export const costApi = {
-  summary: () => api.get("/cost/summary"),
+  summary: () => api.get("/aws/cost/summary"),
   reports: (params?: { limit?: number; profile_name?: string }) => {
     const qs = new URLSearchParams();
     if (params?.limit != null) qs.append("limit", String(params.limit));
     if (params?.profile_name) qs.append("profile_name", params.profile_name);
     const q = qs.toString();
-    return api.get(`/cost/reports${q ? `?${q}` : ""}`);
+    return api.get(`/aws/cost/reports${q ? `?${q}` : ""}`);
   },
   explorer: (data: {
     profile_name?: string;
     credential_id?: number;
     region?: string;
     days?: number;
-  }) => api.post("/cost-explorer/query", data),
+  }) => api.post("/aws/cost/explorer", data),
   scan: (data: {
     profile_name?: string;
     credential_id?: number;
     region?: string;
     async_scan?: boolean;
-  }) => api.post("/cost/scan", data),
-  resetReports: () => api.delete("/cost/reports"),
+  }) => api.post("/aws/cost/scan", data),
+  resetReports: () => api.delete("/aws/cost/reports"),
+};
+
+// IAM Analyzer
+export interface UnusedServiceAccess {
+  service: string;
+  permission_scope: string;
+  last_accessed_days_ago: number | null;
+  policy_name: string;
+}
+
+export interface IamRoleFinding {
+  role_name: string;
+  role_arn: string;
+  role_last_used_days_ago: number | null;
+  severity: string;
+  unused_services: UnusedServiceAccess[];
+}
+
+export interface IamAnalyzeResponse {
+  findings: IamRoleFinding[];
+  total_roles_analyzed: number;
+  scan_duration_seconds: number;
+  error: string | null;
+}
+
+export const iamApi = {
+  analyze: (data: {
+    profile_name?: string;
+    credential_id?: number;
+    region?: string;
+    unused_days?: number;
+    max_roles?: number;
+  }) => api.post<IamAnalyzeResponse>("/aws/iam/analyze", data),
 };
 
 // Users (admin)
@@ -418,6 +464,64 @@ export const usersApi = {
   update: (id: number, data: { role?: string; permissions?: string[]; password?: string }) =>
     api.patch(`/users/${id}`, data),
   remove: (id: number) => api.delete(`/users/${id}`),
+};
+
+// Endpoint / SSL health monitors
+export interface EndpointMonitor {
+  id: number;
+  user_id: number;
+  name: string;
+  url: string;
+  check_interval_seconds: number;
+  enabled: boolean;
+  last_checked_at: string | null;
+  last_status: "up" | "down" | "degraded" | "unknown";
+  last_response_time_ms: number | null;
+  last_cert_expiry_days: number | null;
+  last_error: string | null;
+  open_incident_id: number | null;
+  project_id: number | null;
+  created_at: string;
+}
+
+export interface CheckResult {
+  id: number;
+  monitor_id: number;
+  checked_at: string;
+  is_up: boolean;
+  status_code: number | null;
+  response_time_ms: number | null;
+  cert_expiry_days: number | null;
+  error: string | null;
+}
+
+export interface MonitorProject {
+  id: number;
+  user_id: number;
+  name: string;
+  description: string | null;
+  created_at: string;
+  monitors: EndpointMonitor[];
+}
+
+export const monitorsApi = {
+  list: () => api.get<EndpointMonitor[]>("/monitors"),
+  create: (data: { name: string; url: string; check_interval_seconds?: number; enabled?: boolean; project_id?: number | null }) =>
+    api.post<EndpointMonitor>("/monitors", data),
+  update: (id: number, data: Partial<{ name: string; url: string; check_interval_seconds: number; enabled: boolean; project_id: number | null }>) =>
+    api.patch<EndpointMonitor>(`/monitors/${id}`, data),
+  remove: (id: number) => api.delete(`/monitors/${id}`),
+  check: (id: number) => api.post<CheckResult>(`/monitors/${id}/check`),
+  history: (id: number, limit = 50) => api.get<CheckResult[]>(`/monitors/${id}/history?limit=${limit}`),
+};
+
+export const projectsApi = {
+  list: () => api.get<MonitorProject[]>("/monitor-projects"),
+  create: (data: { name: string; description?: string }) =>
+    api.post<MonitorProject>("/monitor-projects", data),
+  update: (id: number, data: { name?: string; description?: string }) =>
+    api.patch<MonitorProject>(`/monitor-projects/${id}`, data),
+  remove: (id: number) => api.delete(`/monitor-projects/${id}`),
 };
 
 // Per-user AI model configuration

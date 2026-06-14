@@ -51,6 +51,73 @@ export const usePaletteStore = create<PaletteState>((set, get) => ({
   togglePalette: () => set({ open: !get().open }),
 }));
 
+// ─── Dashboard layout ─────────────────────────────────────────────────────────
+export type DashboardCardId = "incidents" | "kubernetes" | "logs" | "cost";
+
+export interface DashboardCard {
+  id: DashboardCardId;
+  visible: boolean;
+}
+
+interface DashboardLayoutState {
+  cards: DashboardCard[];
+  reorder: (newOrder: DashboardCard[]) => void;
+  toggleVisibility: (id: DashboardCardId) => void;
+  reset: () => void;
+}
+
+const DEFAULT_DASHBOARD_CARDS: DashboardCard[] = [
+  { id: "incidents",  visible: true },
+  { id: "kubernetes", visible: true },
+  { id: "logs",       visible: true },
+  { id: "cost",       visible: true },
+];
+
+const DASHBOARD_LAYOUT_KEY = "dashboard-layout";
+
+function readDashboardLayout(): DashboardCard[] {
+  if (typeof window === "undefined") return DEFAULT_DASHBOARD_CARDS;
+  try {
+    const raw = window.localStorage.getItem(DASHBOARD_LAYOUT_KEY);
+    if (!raw) return DEFAULT_DASHBOARD_CARDS;
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed as DashboardCard[];
+    return DEFAULT_DASHBOARD_CARDS;
+  } catch {
+    return DEFAULT_DASHBOARD_CARDS;
+  }
+}
+
+export const useDashboardLayoutStore = create<DashboardLayoutState>((set) => ({
+  cards: readDashboardLayout(),
+
+  reorder: (newOrder) => {
+    if (typeof window !== "undefined")
+      window.localStorage.setItem(DASHBOARD_LAYOUT_KEY, JSON.stringify(newOrder));
+    set({ cards: newOrder });
+  },
+
+  toggleVisibility: (id) =>
+    set((state) => {
+      const next = state.cards.map((c) =>
+        c.id === id ? { ...c, visible: !c.visible } : c
+      );
+      if (typeof window !== "undefined")
+        window.localStorage.setItem(DASHBOARD_LAYOUT_KEY, JSON.stringify(next));
+      return { cards: next };
+    }),
+
+  reset: () => {
+    if (typeof window !== "undefined")
+      window.localStorage.setItem(DASHBOARD_LAYOUT_KEY, JSON.stringify(DEFAULT_DASHBOARD_CARDS));
+    set({ cards: DEFAULT_DASHBOARD_CARDS });
+  },
+}));
+
+export function initDashboardLayout() {
+  useDashboardLayoutStore.getState().reorder(readDashboardLayout());
+}
+
 // ─── Chat sessions ────────────────────────────────────────────────────────────
 export interface ChatSession {
   id: string;

@@ -20,6 +20,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  ShieldCheck,
+  ShieldAlert,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
@@ -35,6 +37,8 @@ const allNavItems: { href: string; label: string; icon: typeof LayoutDashboard; 
   { href: "/kubernetes", label: "Kubernetes", icon: Box, feature: "kubernetes" },
   { href: "/aws", label: "AWS Config", icon: Cloud, feature: "aws" },
   { href: "/aws/cost", label: "AWS Cost", icon: DollarSign, feature: "cost" },
+  { href: "/aws/iam", label: "IAM Analyzer", icon: ShieldAlert, feature: "iam" as Feature },
+  { href: "/monitoring", label: "Health Monitors", icon: ShieldCheck, feature: "monitoring" as Feature },
 ];
 
 export default function Sidebar() {

@@ -26,6 +26,8 @@ const SEGMENT_LABELS: Record<string, string> = {
   admin: "Admin",
   users: "Users",
   settings: "Settings",
+  monitoring: "Health Monitors",
+  iam: "IAM Analyzer",
 };
 
 function Breadcrumb() {
@@ -95,7 +97,16 @@ export function PageLayout({ children, variant = "default", className }: PageLay
             </div>
           </div>
         )}
-        {variant === "default" ? <div className="p-8 flex-1">{children}</div> : children}
+        {variant === "default" ? (
+          <>
+            <div className="p-8 flex-1">{children}</div>
+            <footer className="sticky bottom-0 z-10 px-8 py-3 border-t border-dark-700/40 bg-dark-900/80 backdrop-blur-sm flex items-center justify-between text-[11px] text-dark-500">
+              <span>© {new Date().getFullYear()} All Rights Reserved</span>
+              <span className="text-dark-600">Built by Manil Grover</span>
+              <span>OpsPilot — DevOps Intelligence Platform</span>
+            </footer>
+          </>
+        ) : children}
       </main>
     </div>
   );

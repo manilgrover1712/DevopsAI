@@ -43,6 +43,8 @@ services:
       - ./backend:/app
       - ~/.aws:/root/.aws:ro
       - ~/.kube:/root/.kube:ro
+      - ~/.azure:/root/.azure:ro                        # AKS: kubelogin/az credential cache
+      - ~/.config/gcloud:/root/.config/gcloud:ro       # GKE: gke-gcloud-auth-plugin tokens
     depends_on:
       postgres:
         condition: service_healthy
@@ -114,9 +116,31 @@ services:
       - CREDENTIAL_ENCRYPTION_KEY=${CREDENTIAL_ENCRYPTION_KEY:-}
     volumes:
       - ./backend:/app
+      - ~/.aws:/root/.aws:ro
+      - ~/.kube:/root/.kube:ro
+      - ~/.azure:/root/.azure:ro
+      - ~/.config/gcloud:/root/.config/gcloud:ro
     depends_on:
       - backend
       - redis
+
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: celery -A app.celery_app beat --loglevel=info
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://opspilot:opspilot@postgres:5432/opspilot
+      - REDIS_URL=redis://redis:6379/0
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - CHROMA_HOST=chromadb
+      - CHROMA_PORT=8100
+      - CREDENTIAL_ENCRYPTION_KEY=${CREDENTIAL_ENCRYPTION_KEY:-}
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - redis
+      - celery-worker
 
 volumes:
   postgres_data:

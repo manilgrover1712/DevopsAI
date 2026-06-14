@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.db.base import Base
 from app.db.session import engine
 from app.api.routes import auth, chat, logs, incidents, dashboard, aws, kubernetes, ai_config
-from app.api.routes import users, cost, cost_explorer, search
+from app.api.routes import users, cost, cost_explorer, search, endpoint_monitor, monitor_project, iam
 import app.models  # noqa: F401 — registers all ORM models with Base for create_all
 from app.services.ollama_service import check_ollama_health
 from app.services.bootstrap_users import run_user_bootstrap
@@ -94,6 +94,9 @@ app.include_router(cost.router, prefix="/api")
 app.include_router(cost_explorer.router, prefix="/api")
 app.include_router(search.router, prefix="/api")
 app.include_router(ai_config.router, prefix="/api")
+app.include_router(endpoint_monitor.router, prefix="/api")
+app.include_router(monitor_project.router, prefix="/api")
+app.include_router(iam.router, prefix="/api")
 
 
 @app.get("/api/health")

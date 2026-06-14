@@ -18,4 +18,10 @@ celery_app.conf.update(
     task_track_started=True,
     task_time_limit=30 * 60,
     imports=("app.tasks.celery_tasks",),
+    beat_schedule={
+        "endpoint-health-checks-every-5min": {
+            "task": "opspilot.endpoint_checks",
+            "schedule": 300.0,  # every 5 minutes
+        },
+    },
 )

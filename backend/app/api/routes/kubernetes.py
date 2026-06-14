@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +29,7 @@ from app.schemas.kubernetes import (
     K8sConfigMap,
     K8sConfigMapDescribe,
     K8sDeploymentDescribe,
+    K8sDeploymentTopology,
     K8sServiceDescribe,
     K8sIngressDescribe,
     K8sResourceYaml,
@@ -56,6 +58,8 @@ from app.services.k8s_service import (
     list_configmaps,
     get_configmap_describe,
     get_deployment_describe,
+    get_deployment_topology,
+    get_cluster_topology,
     get_service_describe,
     get_ingress_describe,
     get_resource_yaml,
@@ -379,6 +383,31 @@ async def describe_deployment(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Deployment topology
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/deployments/{dep_name}/topology", response_model=K8sDeploymentTopology)
+async def deployment_topology(
+    dep_name: str,
+    cluster: Optional[str] = Query(None),
+    namespace: str = Query("default"),
+    current_user: User = Depends(require_feature("kubernetes")),
+):
+    """Return topology nodes + edges for a deployment: Pods, Services, ConfigMaps, Ingresses."""
+    return await asyncio.to_thread(get_deployment_topology, cluster, namespace, dep_name)
+
+
+@router.get("/topology", response_model=K8sDeploymentTopology)
+async def cluster_topology(
+    cluster: Optional[str] = Query(None),
+    namespace: str = Query("default"),
+    current_user: User = Depends(require_feature("kubernetes")),
+):
+    """Return namespace-wide topology: all workloads, services, ingresses, shared configmaps."""
+    return await asyncio.to_thread(get_cluster_topology, cluster, namespace)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Service describe
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -496,20 +525,33 @@ async def pod_exec_ws(
         await websocket.close(code=4001, reason="auth_failed")
         return
 
-    # 2. Pre-check the pod is Running and resolve the target container (exec rejects container="")
-    v1, api_client_obj = get_exec_api_client(cluster)
+    # 2. Build k8s client and pre-check the pod is Running.
+    _log = logging.getLogger("opspilot")
+    try:
+        v1, api_client_obj = get_exec_api_client(cluster)
+    except Exception as e:
+        _log.error("pod_exec_ws: failed to build k8s client: %s", e, exc_info=True)
+        await websocket.send_text(f"\r\n\x1b[31mCould not connect to cluster: {e}\x1b[0m\r\n")
+        await websocket.close(code=4002, reason="client_init_failed")
+        return
+
     try:
         pod = await asyncio.to_thread(v1.read_namespaced_pod, pod_name, namespace)
-        phase = pod.status.phase or "Unknown"
+        phase = (pod.status.phase if pod.status else None) or "Unknown"
         if phase != "Running":
             await websocket.send_text(
                 f"\r\n\x1b[33mPod is {phase} — a shell needs a Running container.\x1b[0m\r\n"
             )
             await websocket.close(code=4002, reason="pod_not_running")
             return
-        target_container = container or pod.spec.containers[0].name
+        target_container = container or (pod.spec.containers[0].name if pod.spec and pod.spec.containers else "")
     except ApiException as e:
         await websocket.send_text(f"\r\n\x1b[31mError: {e.reason}\x1b[0m\r\n")
+        await websocket.close(code=4002, reason="pod_lookup_failed")
+        return
+    except Exception as e:
+        _log.error("pod_exec_ws: pod lookup failed: %s", e, exc_info=True)
+        await websocket.send_text(f"\r\n\x1b[31mPod lookup failed: {e}\x1b[0m\r\n")
         await websocket.close(code=4002, reason="pod_lookup_failed")
         return
 
@@ -531,10 +573,12 @@ async def pod_exec_ws(
             )
         )
     except ApiException as e:
-        await websocket.send_text(f"\r\n\x1b[31mError: {e.reason}\x1b[0m\r\n")
+        _log.error("pod_exec_ws: exec ApiException: %s", e.reason, exc_info=True)
+        await websocket.send_text(f"\r\n\x1b[31mExec error: {e.reason}\x1b[0m\r\n")
         await websocket.close(code=4002)
         return
     except Exception as e:
+        _log.error("pod_exec_ws: exec failed: %s", e, exc_info=True)
         await websocket.send_text(f"\r\n\x1b[31mExec failed: {e}\x1b[0m\r\n")
         await websocket.close(code=4003)
         return

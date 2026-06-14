@@ -19,12 +19,17 @@ import {
   ArrowRight,
   Sparkles,
   Loader2,
+  ShieldCheck,
+  ShieldAlert,
+  Wifi,
+  WifiOff,
+  Lock,
 } from "lucide-react";
 import { usePaletteStore } from "@/stores/ui";
 import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
 import { hasFeature } from "@/lib/permissions";
-import { searchApi } from "@/lib/api";
+import { searchApi, monitorsApi, projectsApi, type EndpointMonitor, type MonitorProject } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 interface Command {
@@ -37,15 +42,27 @@ interface Command {
 }
 
 export function CommandPalette() {
-  const { open, closePalette } = usePaletteStore();
+  const open = usePaletteStore((s) => s.open);
   const router = useRouter();
-  const { user, logout } = useAuthStore();
-  const { theme, toggleTheme } = useThemeStore();
+  const user = useAuthStore((s) => s.user);
+  const theme = useThemeStore((s) => s.theme);
+  const closePalette = usePaletteStore.getState().closePalette;
+  const logout = useAuthStore.getState().logout;
+  const toggleTheme = useThemeStore.getState().toggleTheme;
 
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  // Load monitors + projects for live search (lazy — only when palette is open)
+  const [monitors, setMonitors] = useState<EndpointMonitor[]>([]);
+  const [monProjects, setMonProjects] = useState<MonitorProject[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    monitorsApi.list().then((r) => setMonitors(r.data)).catch(() => {});
+    projectsApi.list().then((r) => setMonProjects(r.data)).catch(() => {});
+  }, [open]);
 
   // Semantic knowledge search (debounced) — hits the /search endpoint when the
   // query is long enough, surfacing indexed chat/log knowledge below nav commands.
@@ -90,6 +107,10 @@ export function CommandPalette() {
       cmds.push({ id: "aws", label: "Open AWS Config", group: "Navigate", icon: Cloud, action: navigate("/aws"), keywords: "amazon credentials profiles" });
     if (hasFeature(user, "cost"))
       cmds.push({ id: "cost", label: "Open AWS Cost", group: "Navigate", icon: DollarSign, action: navigate("/aws/cost"), keywords: "savings spend explorer" });
+    if (hasFeature(user, "iam"))
+      cmds.push({ id: "iam", label: "Open IAM Analyzer", group: "Navigate", icon: ShieldAlert, action: navigate("/aws/iam"), keywords: "iam roles policies amazon security" });
+    if (hasFeature(user, "monitoring"))
+      cmds.push({ id: "monitoring", label: "Open Health Monitors", group: "Navigate", icon: ShieldCheck, action: navigate("/monitoring"), keywords: "ssl cert uptime endpoint health check" });
     if (user?.role === "admin")
       cmds.push({ id: "users", label: "Open Users & Permissions", group: "Navigate", icon: Users, action: navigate("/admin/users"), keywords: "admin manage roles access" });
 
@@ -114,7 +135,7 @@ export function CommandPalette() {
     });
 
     return cmds;
-  }, [user, theme, router, closePalette, logout, toggleTheme]);
+  }, [user, theme, router, closePalette]);
 
   const filtered = useMemo(() => {
     if (!query.trim()) return commands;
@@ -147,7 +168,54 @@ export function CommandPalette() {
     return cmds;
   }, [searchResults, query, user, router, closePalette]);
 
-  const allFiltered = useMemo(() => [...filtered, ...searchCommands], [filtered, searchCommands]);
+  // Live monitor + project search results
+  const monitorCommands = useMemo<Command[]>(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const navigate = (href: string) => () => { router.push(href); closePalette(); };
+
+    const cmds: Command[] = [];
+
+    // Matching projects
+    monProjects
+      .filter((p) => p.name.toLowerCase().includes(q))
+      .slice(0, 3)
+      .forEach((p) => {
+        const worst = p.monitors.some((m) => m.last_status === "down") ? "down"
+          : p.monitors.some((m) => m.last_status === "degraded") ? "degraded" : "up";
+        cmds.push({
+          id: `project-${p.id}`,
+          label: `${p.name} — ${p.monitors.length} monitor${p.monitors.length !== 1 ? "s" : ""}`,
+          group: "Health Monitors",
+          icon: worst === "down" ? WifiOff : ShieldCheck,
+          action: navigate("/monitoring"),
+          keywords: "project ssl uptime",
+        });
+      });
+
+    // Matching individual monitors
+    monitors
+      .filter((m) => m.name.toLowerCase().includes(q) || m.url.toLowerCase().includes(q))
+      .slice(0, 4)
+      .forEach((m) => {
+        const icon = m.last_status === "down" ? WifiOff
+          : m.last_cert_expiry_days !== null && m.last_cert_expiry_days <= 30 ? Lock
+          : m.last_status === "up" ? Wifi : ShieldCheck;
+        const certHint = m.last_cert_expiry_days !== null ? ` · SSL ${m.last_cert_expiry_days}d` : "";
+        cmds.push({
+          id: `monitor-${m.id}`,
+          label: `${m.name}${certHint} — ${m.last_status}`,
+          group: "Health Monitors",
+          icon,
+          action: navigate("/monitoring"),
+          keywords: m.url,
+        });
+      });
+
+    return cmds;
+  }, [query, monitors, monProjects, router, closePalette]);
+
+  const allFiltered = useMemo(() => [...filtered, ...monitorCommands, ...searchCommands], [filtered, monitorCommands, searchCommands]);
 
   // Group results
   const grouped = useMemo(() => {

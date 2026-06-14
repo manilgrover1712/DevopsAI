@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dashboardApi } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
+import { useDashboardLayoutStore, type DashboardCardId } from "@/stores/ui";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import { PageLayout } from "@/components/PageLayout";
 import { ErrorCard } from "@/components/ErrorCard";
@@ -202,6 +203,25 @@ export default function DashboardPage() {
   const user = useRequireAuth();
   const token = useAuthStore((s) => s.token);
 
+  // Start all-visible (matches SSR); update from localStorage after hydration.
+  // Also subscribe to the store so Settings-page changes reflect immediately.
+  const [layoutCards, setLayoutCards] = useState<Array<{ id: DashboardCardId; visible: boolean }>>([
+    { id: "incidents",  visible: true },
+    { id: "kubernetes", visible: true },
+    { id: "logs",       visible: true },
+    { id: "cost",       visible: true },
+  ]);
+  useEffect(() => {
+    const raw = localStorage.getItem("dashboard-layout");
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) setLayoutCards(parsed);
+      } catch {}
+    }
+    return useDashboardLayoutStore.subscribe((s) => setLayoutCards(s.cards));
+  }, []);
+
   const { data: summary, isLoading, isError, refetch, dataUpdatedAt } = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => dashboardApi.summary().then((r) => r.data),
@@ -336,185 +356,204 @@ export default function DashboardPage() {
           ))}
         </div>
 
-        {/* Content-sized two-column masonry — each card hugs its own content */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
-          {/* Column 1 — Incidents (tall) + Logs (slim CTA) */}
-          <div className="space-y-6">
-          <DashboardGroup
-            title="Incidents"
-            icon={AlertTriangle}
-            iconColor="text-warning"
-            href="/incidents"
-            subStats={[]}
-            loading={isLoading}
-          >
-            {!isLoading && summary?.recent_incidents?.length ? (
-              <SeverityDonut incidents={summary.recent_incidents} />
-            ) : null}
-            <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-3">Recent</p>
-            {isLoading ? (
-              <ListRowsSkeleton rows={3} />
-            ) : !summary?.recent_incidents?.length ? (
-              <div className="empty-state !py-8">
-                <CheckCircle className="empty-icon !w-8 !h-8" />
-                <p className="empty-text">No incidents yet</p>
-              </div>
-            ) : (
-              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                {summary.recent_incidents.map((inc: {
-                  id: number;
-                  title: string;
-                  severity: string;
-                  status: string;
-                  created_at: string;
-                }) => (
-                  <Link
-                    key={inc.id}
-                    href="/incidents"
-                    className="flex items-center justify-between p-3 rounded-xl bg-dark-900/40 hover:bg-dark-900/70 border border-dark-700/20 hover:border-dark-600/40 transition-all group"
-                  >
-                    <div className="min-w-0 flex-1 pr-3">
-                      <p className="text-sm font-medium text-dark-100 truncate group-hover:text-primary-300 transition-colors">
-                        {inc.title}
-                      </p>
-                      <p className="text-[11px] text-dark-500 mt-0.5">
-                        {new Date(inc.created_at).toLocaleString()}
-                      </p>
-                    </div>
-                    <div className="flex flex-col gap-1 items-end flex-shrink-0">
-                      <span className={severityBadgeClass(inc.severity)}>{inc.severity}</span>
-                      <span className={incidentStatusBadgeClass(inc.status)}>{inc.status}</span>
-                    </div>
+        {/* Dynamic card grid — order/visibility driven by useDashboardLayoutStore */}
+        {(() => {
+          const cardMap: Record<DashboardCardId, React.ReactNode> = {
+            incidents: (
+              <DashboardGroup
+                key="incidents"
+                title="Incidents"
+                icon={AlertTriangle}
+                iconColor="text-warning"
+                href="/incidents"
+                subStats={[]}
+                loading={isLoading}
+              >
+                {!isLoading && summary?.recent_incidents?.length ? (
+                  <SeverityDonut incidents={summary.recent_incidents} />
+                ) : null}
+                <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-3">Recent</p>
+                {isLoading ? (
+                  <ListRowsSkeleton rows={3} />
+                ) : !summary?.recent_incidents?.length ? (
+                  <div className="empty-state !py-8">
+                    <CheckCircle className="empty-icon !w-8 !h-8" />
+                    <p className="empty-text">No incidents yet</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {summary.recent_incidents.map((inc: {
+                      id: number;
+                      title: string;
+                      severity: string;
+                      status: string;
+                      created_at: string;
+                    }) => (
+                      <Link
+                        key={inc.id}
+                        href="/incidents"
+                        className="flex items-center justify-between p-3 rounded-xl bg-dark-900/40 hover:bg-dark-900/70 border border-dark-700/20 hover:border-dark-600/40 transition-all group"
+                      >
+                        <div className="min-w-0 flex-1 pr-3">
+                          <p className="text-sm font-medium text-dark-100 truncate group-hover:text-primary-300 transition-colors">
+                            {inc.title}
+                          </p>
+                          <p className="text-[11px] text-dark-500 mt-0.5">
+                            {new Date(inc.created_at).toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="flex flex-col gap-1 items-end flex-shrink-0">
+                          <span className={severityBadgeClass(inc.severity)}>{inc.severity}</span>
+                          <span className={incidentStatusBadgeClass(inc.status)}>{inc.status}</span>
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </DashboardGroup>
+            ),
+            logs: (
+              <DashboardGroup
+                key="logs"
+                title="Logs"
+                icon={FileText}
+                iconColor="text-cpurple"
+                href="/logs"
+                subStats={[]}
+                loading={isLoading}
+              >
+                <p className="text-sm text-dark-400 leading-relaxed">
+                  Upload application or infrastructure logs and run AI analysis for errors, patterns, and suggested fixes.
+                </p>
+                <div className="flex flex-wrap gap-2 mt-4">
+                  <Link href="/logs" className="btn-primary text-xs !py-2 !px-3">
+                    Open Log Analyzer
                   </Link>
-                ))}
-              </div>
-            )}
-          </DashboardGroup>
-
-          <DashboardGroup
-            title="Logs"
-            icon={FileText}
-            iconColor="text-cpurple"
-            href="/logs"
-            subStats={[]}
-            loading={isLoading}
-          >
-            <p className="text-sm text-dark-400 leading-relaxed">
-              Upload application or infrastructure logs and run AI analysis for errors, patterns, and suggested fixes.
-            </p>
-            <div className="flex flex-wrap gap-2 mt-4">
-              <Link href="/logs" className="btn-primary text-xs !py-2 !px-3">
-                Open Log Analyzer
-              </Link>
-              <Link href="/chat" className="btn-secondary text-xs !py-2 !px-3">
-                Ask AI about logs
-              </Link>
-            </div>
-          </DashboardGroup>
-          </div>
-
-          {/* Column 2 — Kubernetes + Cost */}
-          <div className="space-y-6">
-          <DashboardGroup
-            title="Kubernetes"
-            icon={Box}
-            iconColor="text-info"
-            href="/kubernetes"
-            subStats={k8sStats}
-            loading={isLoading}
-          >
-            {!k8s?.clusters?.length ? (
-              <p className="text-sm text-dark-400">No clusters detected. Configure ~/.kube/config to connect.</p>
-            ) : (
-              <div className="space-y-2 max-h-48 overflow-y-auto">
-                {k8s.clusters.map((c: {
-                  name: string;
-                  context: string;
-                  is_current: boolean;
-                  pods_total: number;
-                  pods_unhealthy: number;
-                  deployments: number;
-                  services: number;
-                  connected: boolean;
-                  error?: string;
-                }) => (
-                  <Link
-                    key={c.context}
-                    href="/kubernetes"
-                    className="flex items-center justify-between p-3 rounded-xl bg-dark-900/40 hover:bg-dark-900/70 border border-dark-700/20 transition-all group"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-dark-100 group-hover:text-primary-300 truncate">
-                        {c.name}
-                        {c.is_current && <span className="text-[10px] text-primary-500 ml-1.5">current</span>}
-                      </p>
-                      <p className="text-[11px] text-dark-500 mt-0.5">
-                        {c.connected
-                          ? `${c.pods_total} pods · ${c.deployments} deploy · ${c.services} svc`
-                          : c.error || "Unreachable"}
-                      </p>
-                    </div>
-                    {c.connected && c.pods_unhealthy > 0 && (
-                      <span className="badge badge-red flex-shrink-0">{c.pods_unhealthy} unhealthy</span>
-                    )}
-                    {c.connected && c.pods_unhealthy === 0 && c.pods_total > 0 && (
-                      <CheckCircle className="w-4 h-4 text-success flex-shrink-0" />
-                    )}
+                  <Link href="/chat" className="btn-secondary text-xs !py-2 !px-3">
+                    Ask AI about logs
                   </Link>
-                ))}
-              </div>
-            )}
-            <Link href="/kubernetes" className="btn-primary text-xs !py-2 !px-3 mt-4 inline-flex">
-              Open Kubernetes
-            </Link>
-          </DashboardGroup>
-
-          <DashboardGroup
-            title="Cost"
-            icon={DollarSign}
-            iconColor="text-success"
-            href="/aws/cost"
-            subStats={costStats}
-            loading={isLoading}
-          >
-            {costByProfile.length > 0 ? (
-              <>
-                <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-3">Savings by AWS account</p>
-                <div className="space-y-2 max-h-40 overflow-y-auto">
-                  {costByProfile.map((p: {
-                    profile_name: string;
-                    total_potential_savings: number;
-                    findings_count: number;
-                    total_estimated_monthly_cost: number;
-                  }) => (
-                    <Link
-                      key={p.profile_name}
-                      href="/aws/cost"
-                      className="flex items-center justify-between p-3 rounded-xl bg-dark-900/40 hover:bg-dark-900/70 border border-dark-700/20 transition-all group"
-                    >
-                      <div>
-                        <p className="text-sm font-medium text-dark-100 group-hover:text-primary-300">{p.profile_name}</p>
-                        <p className="text-[11px] text-dark-500">{p.findings_count} findings · ${p.total_estimated_monthly_cost.toFixed(2)} waste</p>
-                      </div>
-                      <p className="text-sm font-bold text-success">${p.total_potential_savings.toFixed(2)}/mo</p>
-                    </Link>
-                  ))}
                 </div>
-              </>
-            ) : (
-              <p className="text-sm text-dark-400">Run a cost scan per AWS profile (e.g. kuliza) to see account-level savings.</p>
-            )}
-            <div className="flex flex-wrap gap-2 mt-4">
-              <Link href="/aws/cost" className="btn-primary text-xs !py-2 !px-3">
-                Cost Dashboard
-              </Link>
-              <Link href="/aws" className="btn-secondary text-xs !py-2 !px-3">
-                AWS Credentials
-              </Link>
+              </DashboardGroup>
+            ),
+            kubernetes: (
+              <DashboardGroup
+                key="kubernetes"
+                title="Kubernetes"
+                icon={Box}
+                iconColor="text-info"
+                href="/kubernetes"
+                subStats={k8sStats}
+                loading={isLoading}
+              >
+                {!k8s?.clusters?.length ? (
+                  <p className="text-sm text-dark-400">No clusters detected. Configure ~/.kube/config to connect.</p>
+                ) : (
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {k8s.clusters.map((c: {
+                      name: string;
+                      context: string;
+                      is_current: boolean;
+                      pods_total: number;
+                      pods_unhealthy: number;
+                      deployments: number;
+                      services: number;
+                      connected: boolean;
+                      error?: string;
+                    }) => (
+                      <Link
+                        key={c.context}
+                        href="/kubernetes"
+                        className="flex items-center justify-between p-3 rounded-xl bg-dark-900/40 hover:bg-dark-900/70 border border-dark-700/20 transition-all group"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-dark-100 group-hover:text-primary-300 truncate">
+                            {c.name}
+                            {c.is_current && <span className="text-[10px] text-primary-500 ml-1.5">current</span>}
+                          </p>
+                          <p className="text-[11px] text-dark-500 mt-0.5">
+                            {c.connected
+                              ? `${c.pods_total} pods · ${c.deployments} deploy · ${c.services} svc`
+                              : c.error || "Unreachable"}
+                          </p>
+                        </div>
+                        {c.connected && c.pods_unhealthy > 0 && (
+                          <span className="badge badge-red flex-shrink-0">{c.pods_unhealthy} unhealthy</span>
+                        )}
+                        {c.connected && c.pods_unhealthy === 0 && c.pods_total > 0 && (
+                          <CheckCircle className="w-4 h-4 text-success flex-shrink-0" />
+                        )}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+                <Link href="/kubernetes" className="btn-primary text-xs !py-2 !px-3 mt-4 inline-flex">
+                  Open Kubernetes
+                </Link>
+              </DashboardGroup>
+            ),
+            cost: (
+              <DashboardGroup
+                key="cost"
+                title="Cost"
+                icon={DollarSign}
+                iconColor="text-success"
+                href="/aws/cost"
+                subStats={costStats}
+                loading={isLoading}
+              >
+                {costByProfile.length > 0 ? (
+                  <>
+                    <p className="text-[10px] uppercase tracking-wider text-dark-500 font-medium mb-3">Savings by AWS account</p>
+                    <div className="space-y-2 max-h-40 overflow-y-auto">
+                      {costByProfile.map((p: {
+                        profile_name: string;
+                        total_potential_savings: number;
+                        findings_count: number;
+                        total_estimated_monthly_cost: number;
+                      }) => (
+                        <Link
+                          key={p.profile_name}
+                          href="/aws/cost"
+                          className="flex items-center justify-between p-3 rounded-xl bg-dark-900/40 hover:bg-dark-900/70 border border-dark-700/20 transition-all group"
+                        >
+                          <div>
+                            <p className="text-sm font-medium text-dark-100 group-hover:text-primary-300">{p.profile_name}</p>
+                            <p className="text-[11px] text-dark-500">{p.findings_count} findings · ${p.total_estimated_monthly_cost.toFixed(2)} waste</p>
+                          </div>
+                          <p className="text-sm font-bold text-success">${p.total_potential_savings.toFixed(2)}/mo</p>
+                        </Link>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-sm text-dark-400">Run a cost scan per AWS profile to see account-level savings.</p>
+                )}
+                <div className="flex flex-wrap gap-2 mt-4">
+                  <Link href="/aws/cost" className="btn-primary text-xs !py-2 !px-3">
+                    Cost Dashboard
+                  </Link>
+                  <Link href="/aws" className="btn-secondary text-xs !py-2 !px-3">
+                    AWS Credentials
+                  </Link>
+                </div>
+              </DashboardGroup>
+            ),
+          };
+
+          const visible = layoutCards.filter((c) => c.visible);
+          const mid = Math.ceil(visible.length / 2);
+          const col1 = visible.slice(0, mid);
+          const col2 = visible.slice(mid);
+
+          return (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+              <div className="space-y-6">{col1.map((c) => cardMap[c.id])}</div>
+              {col2.length > 0 && (
+                <div className="space-y-6">{col2.map((c) => cardMap[c.id])}</div>
+              )}
             </div>
-          </DashboardGroup>
-          </div>
-        </div>
+          );
+        })()}
     </PageLayout>
   );
 }

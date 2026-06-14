@@ -76,6 +76,7 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
     };
 
     ws.onerror = () => {
+      if (wsRef.current !== ws) return; // stale socket replaced by reconnect
       term.write("\r\n\x1b[31mWebSocket error — is the backend running?\x1b[0m\r\n");
       setConnected(false);
       setConnecting(false);
@@ -97,13 +98,16 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
   }
 
   useEffect(() => {
+    let cancelled = false;
     let cleanup: (() => void) | null = null;
 
     (async () => {
       const { Terminal } = await import("xterm");
       const { FitAddon } = await import("xterm-addon-fit");
 
-      if (!termRef.current) return;
+      // React Strict Mode runs effects twice — bail out if this run was already
+      // superseded by the cleanup+remount cycle.
+      if (cancelled || !termRef.current) return;
 
       // Inject xterm CSS once if not already present (inlined to avoid bundler path issues)
       if (!document.getElementById("xterm-css")) {
@@ -184,7 +188,10 @@ export default function PodShellPanel({ pod, cluster, namespace, onClose }: PodS
       };
     })();
 
-    return () => cleanup?.();
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Run only once on mount
 
