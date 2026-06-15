@@ -69,11 +69,21 @@ const config: Config = {
           from: { transform: "translateX(0)" },
           to: { transform: "translateX(-50%)" },
         },
+        blink: {
+          "0%, 100%": { opacity: "1" },
+          "50%": { opacity: "0" },
+        },
+        shimmerSlide: {
+          "0%": { backgroundPosition: "0% center" },
+          "100%": { backgroundPosition: "250% center" },
+        },
       },
       animation: {
         slideUp: "slideUp 0.5s ease-out both",
         fadeIn: "fadeIn 0.6s ease-out both",
         marquee: "marquee 32s linear infinite",
+        blink: "blink 1s step-end infinite",
+        shimmerSlide: "shimmerSlide 5s linear infinite",
       },
     },
   },

@@ -43,6 +43,12 @@ export function Navbar() {
           : "border-b border-transparent bg-transparent",
       )}
     >
+      {/* Announcement bar */}
+      <div className="border-b border-primary-500/15 bg-primary-600/8 py-1.5 text-center text-xs font-medium text-primary-300/80 backdrop-blur-sm">
+        <span className="hidden sm:inline">OpsPilot is now in </span>
+        <span className="font-semibold text-primary-300">invite-only beta</span>
+        <span className="hidden sm:inline text-primary-300/50"> · self-hostable · local LLM via Ollama</span>
+      </div>
       <Container>
         <nav className="flex h-16 items-center justify-between gap-4" aria-label="Primary">
           <Logo />

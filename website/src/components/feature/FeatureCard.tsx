@@ -5,7 +5,7 @@ import type { Feature } from "@/content/features";
 export function FeatureCard({ feature }: { feature: Feature }) {
   const Icon = feature.icon;
   return (
-    <div className="group h-full rounded-2xl border border-dark-700/60 bg-dark-800/50 p-6 transition-all duration-200 hover:-translate-y-1 hover:border-dark-600/70 hover:bg-dark-800">
+    <div className="group h-full rounded-2xl border border-dark-700/60 bg-dark-800/50 p-6 transition-all duration-300 hover:-translate-y-1 hover:border-primary-500/25 hover:bg-dark-800 hover:shadow-[0_8px_32px_-8px_rgba(99,102,241,0.28)]">
       <span
         className={cn(
           "grid h-11 w-11 place-items-center rounded-xl ring-1 ring-inset transition-transform duration-200 group-hover:scale-105",

@@ -29,6 +29,7 @@ export function AssistantMock({ className }: { className?: string }) {
         <div className="flex items-start justify-end gap-2.5">
           <div className="max-w-[80%] rounded-2xl rounded-tr-sm bg-primary-600/90 px-4 py-2.5 text-sm text-white shadow-lg shadow-primary-600/20">
             scale the <span className="font-semibold">api</span> deployment to 5
+            <span className="animate-blink ml-0.5 font-light text-white/50">|</span>
           </div>
           <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-dark-700 text-dark-200">
             <User className="h-4 w-4" />

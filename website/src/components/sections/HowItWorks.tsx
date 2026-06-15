@@ -36,25 +36,39 @@ export function HowItWorks() {
           />
         </Reveal>
 
-        <div className="relative mt-16 grid gap-6 md:grid-cols-3">
-          {steps.map((s, i) => (
-            <Reveal key={s.step} delay={i * 0.08}>
-              <div className="relative h-full rounded-2xl border border-dark-700/60 bg-dark-800/50 p-7">
-                <div className="flex items-center justify-between">
-                  <span className="grid h-12 w-12 place-items-center rounded-xl bg-primary-500/15 text-primary-300 ring-1 ring-inset ring-primary-500/20">
-                    <s.icon className="h-5 w-5" />
-                  </span>
-                  <span className="text-sm font-semibold tabular-nums text-dark-700">
-                    {s.step}
-                  </span>
+        <div className="relative mt-16">
+          {/* Gradient connector line between steps — desktop only */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-[5%] top-[3.25rem] hidden h-px md:block"
+            style={{
+              background:
+                "linear-gradient(90deg, transparent, rgba(99,102,241,0.35) 20%, rgba(99,102,241,0.35) 80%, transparent)",
+            }}
+          />
+
+          <div className="grid gap-6 md:grid-cols-3">
+            {steps.map((s, i) => (
+              <Reveal key={s.step} delay={i * 0.08}>
+                <div className="relative h-full rounded-2xl border border-dark-700/60 bg-dark-800/50 p-7 transition-all duration-300 hover:border-primary-500/20 hover:shadow-[0_4px_24px_-6px_rgba(99,102,241,0.2)]">
+                  <div className="flex items-center justify-between">
+                    <span className="relative grid h-12 w-12 place-items-center rounded-xl bg-primary-500/15 text-primary-300 ring-1 ring-inset ring-primary-500/20">
+                      <s.icon className="h-5 w-5" />
+                      {/* Subtle pulse ring */}
+                      <span className="absolute inset-0 rounded-xl ring-1 ring-primary-400/0 transition-all duration-300 group-hover:ring-primary-400/30" />
+                    </span>
+                    <span className="text-2xl font-black tabular-nums text-dark-800">
+                      {s.step}
+                    </span>
+                  </div>
+                  <h3 className="mt-5 text-lg font-semibold tracking-tight text-dark-50">
+                    {s.title}
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-dark-400">{s.body}</p>
                 </div>
-                <h3 className="mt-5 text-lg font-semibold tracking-tight text-dark-50">
-                  {s.title}
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-dark-400">{s.body}</p>
-              </div>
-            </Reveal>
-          ))}
+              </Reveal>
+            ))}
+          </div>
         </div>
       </Container>
     </section>
