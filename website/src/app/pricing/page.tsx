@@ -5,9 +5,10 @@ import { Reveal } from "@/components/ui/Reveal";
 import { PageHeader } from "@/components/sections/PageHeader";
 import { FAQ } from "@/components/sections/FAQ";
 import { CTASection } from "@/components/sections/CTASection";
-import { PricingCard } from "@/components/pricing/PricingCard";
-import { plans, featureMatrix } from "@/content/pricing";
+import { PricingPlans } from "@/components/pricing/PricingPlans";
+import { plans, featureMatrix, pricingValueProps } from "@/content/pricing";
 import { buildMetadata } from "@/lib/metadata";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = buildMetadata({
   title: "Pricing",
@@ -25,40 +26,59 @@ export default function PricingPage() {
         description="Start free during the beta. Upgrade when your team and your clusters do. Self-hosting available on every tier; air-gapped on Enterprise."
       />
 
-      <section className="pb-8">
+      <section className="pb-4">
         <Container>
-          <div className="grid items-start gap-5 lg:grid-cols-3">
-            {plans.map((plan, i) => (
-              <Reveal key={plan.id} delay={i * 0.06}>
-                <PricingCard plan={plan} />
-              </Reveal>
-            ))}
-          </div>
+          <Reveal>
+            <ul className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-x-6 gap-y-2">
+              {pricingValueProps.map((prop) => (
+                <li key={prop} className="flex items-center gap-1.5 text-sm text-dark-400">
+                  <Check className="h-4 w-4 text-success" />
+                  {prop}
+                </li>
+              ))}
+            </ul>
+          </Reveal>
+        </Container>
+      </section>
+
+      <section className="py-10">
+        <Container>
+          <PricingPlans />
         </Container>
       </section>
 
       <section className="py-16">
         <Container>
           <Reveal>
-            <h2 className="text-center text-2xl font-semibold tracking-tight text-dark-50">
-              Compare plans
+            <h2 className="text-center text-2xl font-semibold tracking-tight text-dark-50 sm:text-3xl">
+              Compare every plan
             </h2>
+            <p className="mx-auto mt-3 max-w-xl text-pretty text-center text-dark-400">
+              The full breakdown of what&apos;s included at each tier.
+            </p>
           </Reveal>
 
           <Reveal delay={0.06}>
             <div className="mt-10 overflow-x-auto">
-              <table className="w-full min-w-[640px] border-separate border-spacing-0 text-left text-sm">
+              <table className="w-full min-w-[680px] border-separate border-spacing-0 text-left text-sm">
                 <thead>
                   <tr>
-                    <th className="w-2/5 pb-4 pl-4 text-xs font-semibold uppercase tracking-wider text-dark-500">
+                    <th className="w-2/5 pb-4 pl-4 align-bottom text-xs font-semibold uppercase tracking-wider text-dark-500">
                       Feature
                     </th>
                     {plans.map((p) => (
                       <th
                         key={p.id}
-                        className="pb-4 text-center text-sm font-semibold text-dark-100"
+                        className={cn(
+                          "px-2 pb-4 text-center align-bottom",
+                          p.highlighted && "rounded-t-xl bg-primary-500/[0.07]",
+                        )}
                       >
-                        {p.name}
+                        <span className="block text-sm font-semibold text-dark-100">{p.name}</span>
+                        <span className="mt-0.5 block text-xs font-normal text-dark-500">
+                          {p.price}
+                          {p.period ? ` · ${p.period.replace("per user / month", "/ user")}` : ""}
+                        </span>
                       </th>
                     ))}
                   </tr>
@@ -90,18 +110,24 @@ function FragmentGroup({
   return (
     <>
       <tr>
-        <td
-          colSpan={4}
-          className="bg-dark-900/40 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-primary-300"
-        >
+        <td className="bg-dark-900/40 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-primary-300">
           {title}
         </td>
+        <td className="bg-dark-900/40" />
+        <td className="bg-primary-500/[0.07]" />
+        <td className="bg-dark-900/40" />
       </tr>
       {rows.map((row) => (
-        <tr key={row.label} className="border-b border-dark-800">
+        <tr key={row.label}>
           <td className="border-b border-dark-800 py-3.5 pl-4 text-dark-300">{row.label}</td>
           {row.values.map((v, i) => (
-            <td key={i} className="border-b border-dark-800 py-3.5 text-center">
+            <td
+              key={i}
+              className={cn(
+                "border-b border-dark-800 px-2 py-3.5 text-center",
+                i === 1 && "bg-primary-500/[0.07]",
+              )}
+            >
               <Cell value={v} />
             </td>
           ))}

@@ -83,6 +83,29 @@ function renderBlock(block: Block, i: number): React.ReactNode {
       );
     case "quote":
       return <blockquote key={i}>{renderInline(block.text)}</blockquote>;
+    case "table":
+      return (
+        <div key={i} className="my-6 overflow-x-auto">
+          <table>
+            <thead>
+              <tr>
+                {block.head.map((h, j) => (
+                  <th key={j}>{renderInline(h)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, r) => (
+                <tr key={r}>
+                  {row.map((cell, c) => (
+                    <td key={c}>{renderInline(cell)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
     default:
       return null;
   }

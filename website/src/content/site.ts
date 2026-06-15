@@ -8,9 +8,9 @@ export const siteConfig = {
   appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "https://app.opspilot.ai/login",
   author: "Manil Grover",
   social: {
-    github: "https://github.com/manilgrover",
-    twitter: "https://twitter.com/opspilotai",
-    linkedin: "https://www.linkedin.com/company/opspilot-ai",
+    github: "https://github.com/manilgrover1712",
+    twitter: "https://x.com/manilgrover1712",
+    linkedin: "https://www.linkedin.com/in/manilgrover/",
   },
   contactEmail: "hello@opspilot.ai",
 };

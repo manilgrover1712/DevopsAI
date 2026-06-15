@@ -143,6 +143,22 @@
 .prose-docs blockquote {
   @apply my-5 border-l-2 border-primary-500/50 pl-4 text-dark-400 italic;
 }
+.prose-docs table {
+  @apply w-full min-w-[32rem] border-collapse overflow-hidden rounded-xl text-left text-[13.5px];
+}
+.prose-docs thead th {
+  @apply border-b border-dark-700 bg-dark-900/60 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-dark-300;
+}
+.prose-docs tbody td {
+  @apply border-b border-dark-800 px-4 py-2.5 align-top text-dark-300;
+}
+.prose-docs tbody tr:last-child td {
+  @apply border-b-0;
+}
+.prose-docs td code,
+.prose-docs th code {
+  @apply whitespace-nowrap;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,

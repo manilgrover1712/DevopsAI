@@ -10,7 +10,8 @@ export type Block =
   | { type: "ul"; items: string[] }
   | { type: "ol"; items: string[] }
   | { type: "code"; lang?: string; code: string }
-  | { type: "quote"; text: string };
+  | { type: "quote"; text: string }
+  | { type: "table"; head: string[]; rows: string[][] };
 
 /** Inline markdown supported by <Prose />: **bold**, `code`, [text](href). */
 export type Body = Block[];
