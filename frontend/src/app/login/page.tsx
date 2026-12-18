@@ -317,7 +317,7 @@ export default function LoginPage() {
           {/* Bottom meta */}
           <div className="text-center mt-5 space-y-1">
             <p className="text-[11px] text-dark-600">
-              © {new Date().getFullYear()} All Rights Reserved ·{" "}
+              © {new Date().getFullYear()} Manil Grover · MIT License ·{" "}
               <span className="text-dark-500">OpsPilot — DevOps Intelligence Platform</span>
             </p>
             <p className="text-[11px] text-dark-600">

@@ -129,3 +129,7 @@ The chat supports a **propose → confirm → execute** flow for a small set of 
 - List unhealthy pods
 
 All write actions require confirmation in the UI and can be disabled with `ENABLE_K8S_WRITE_ACTIONS=false`.
+
+## License
+
+Released under the [MIT License](LICENSE).

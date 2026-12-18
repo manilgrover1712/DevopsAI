@@ -62,7 +62,7 @@ export function Footer() {
 
         <div className="mt-12 flex flex-col items-center justify-between gap-3 border-t border-dark-700/60 pt-6 text-xs text-dark-500 sm:flex-row">
           <p>
-            © {year} {siteConfig.name}. All rights reserved.
+            © {year} {siteConfig.author}. Released under the MIT License.
           </p>
           <p>
             Built by{" "}
